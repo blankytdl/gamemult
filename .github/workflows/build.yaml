@@ -138,11 +138,16 @@ jobs:
           target = next((i for i, line in enumerate(lines) if "WINEPREFIX" in line and "gl-wineprefix" in line), None)
           desired = 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"'
           if target is not None:
-              lines[target] = desired
-              if target + 1 >= len(lines) or 'mkdir -p "$WINEPREFIX"' not in lines[target + 1]:
-                  lines.insert(target + 1, 'mkdir -p "$WINEPREFIX"')
+              lines[target:target + 1] = [
+                  desired,
+                  'mkdir -p "$WINEPREFIX"',
+                  'SERVER="$(dirname "$WINE")/wineserver"',
+                  '[ -x "$SERVER" ] || SERVER="$(command -v wineserver)"',
+              ]
           elif not any(desired in line for line in lines):
               raise SystemExit("Could not find a WINEPREFIX assignment mentioning gl-wineprefix")
+          elif not any(line.lstrip().startswith("SERVER=") for line in lines):
+              raise SystemExit("Wine prefix is patched but wineserver assignment is missing")
           p.write_text("\n".join(lines) + "\n", encoding="utf-8")
           print("Wine prefix:", [line for line in s.splitlines() if "WINEPREFIX=" in line][:3])
           PYCODE
