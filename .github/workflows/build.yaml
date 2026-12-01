@@ -41,6 +41,52 @@ jobs:
           printf '\nProject build files:\n'
           find "$SRC" -maxdepth 2 -type f \( -name 'CMakeLists.txt' -o -name '*.sh' -o -name '*.yml' \) | sort
 
+      - name: Repair incomplete WIP12 peer-test source list
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re
+
+          cmake_path = Path("CMakeLists.txt")
+          cmake = cmake_path.read_text(encoding="utf-8")
+          marker = "# GL_SOCIAL_NET_WIP12_SOURCE_FIX"
+          if marker not in cmake:
+              extras = [
+                  "social/core/node_call.cpp",
+                  "social/core/node_cache.cpp",
+                  "social/core/node_roompic.cpp",
+              ]
+              # The source snapshot may keep the v2 manifest parser in a separate
+              # translation unit. Add any implementation file not already in the
+              # original peer-test source list.
+              existing = set(re.findall(r"social/core/[A-Za-z0-9_./-]+\.cpp", cmake))
+              for source in Path("social/core").rglob("*.cpp"):
+                  if "ManifestFromJson2" not in source.read_text(encoding="utf-8", errors="replace"):
+                      continue
+                  rel = source.as_posix()
+                  if "/tests/" not in rel and rel not in existing:
+                      extras.append(rel)
+              extras = list(dict.fromkeys(extras))
+              for source in extras:
+                  if not Path(source).is_file():
+                      raise SystemExit(f"Required WIP12 source missing: {source}")
+              block = "\n\n" + marker + "\nif(TARGET social_net_test)\n  target_sources(social_net_test PRIVATE\n"
+              block += "".join(f"    {source}\n" for source in extras)
+              block += "  )\nendif()\n"
+              cmake_path.write_text(cmake + block, encoding="utf-8")
+              print("Added social_net_test sources:", ", ".join(extras))
+          else:
+              print("WIP12 peer-test source fix already applied")
+
+          print("ManifestFromJson2 locations:")
+          for source in Path("social/core").rglob("*.cpp"):
+              if "ManifestFromJson2" in source.read_text(encoding="utf-8", errors="replace"):
+                  print(f"  {source}")
+          PYCODE
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -61,7 +107,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /opt/mingw-deps
-          key: mingw-deps-gamelink-wip12-${{ hashFiles('gamelink-host-and-play-WIP12-partial.zip') }}-v1
+          key: mingw-deps-gamelink-wip12-\${{ hashFiles('gamelink-host-and-play-WIP12-partial.zip') }}-v1
 
       - name: Build pinned MinGW dependencies
         shell: bash
@@ -131,6 +177,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: GameLink-Windows-x64-AVX1
-          path: ${{ runner.temp }}/gamelink-source/gamelink-src-phase15-native/dist/*
+          path: \${{ runner.temp }}/gamelink-source/gamelink-src-phase15-native/dist/*
           if-no-files-found: error
           retention-days: 30
