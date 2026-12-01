@@ -135,7 +135,7 @@ jobs:
           p = Path("scripts/test-windows-wine.sh")
           s = p.read_text(encoding="utf-8")
           old = "export WINEPREFIX=/tmp/gl-wineprefix"
-          new = 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"\\nmkdir -p "$WINEPREFIX"'
+          new = 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"' + chr(10) + 'mkdir -p "$WINEPREFIX"'
           if old in s:
               s = s.replace(old, new, 1)
           elif 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"' not in s:
