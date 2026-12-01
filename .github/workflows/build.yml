@@ -1,0 +1,36 @@
+name: Inspect and build GameMult
+on:
+  push:
+    branches:
+      - build/gamemult-windows
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Extract and inspect source archive
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter '*.zip' -File | Select-Object -First 1
+          if (-not $archive) { throw 'No ZIP archive found in repository root.' }
+          $destination = Join-Path $env:RUNNER_TEMP 'gamemult-source'
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $destination -Force
+          Write-Host "ARCHIVE: $($archive.Name)"
+          Write-Host '--- FILE TREE (first 250 files) ---'
+          Get-ChildItem -Path $destination -Recurse -File | Select-Object -First 250 | ForEach-Object {
+            Write-Host ($_.FullName.Substring($destination.Length).TrimStart('\'))
+          }
+          Write-Host '--- BUILD / PROJECT MANIFESTS ---'
+          $patterns = @('README*','*.sln','*.slnx','*.csproj','*.vbproj','*.fsproj','package.json','pyproject.toml','requirements*.txt','CMakeLists.txt','Cargo.toml','go.mod','build.gradle*','pom.xml')
+          $manifests = Get-ChildItem -Path $destination -Recurse -File | Where-Object {
+            $name = $_.Name
+            foreach ($pattern in $patterns) { if ($name -like $pattern) { return $true } }
+            return $false
+          }
+          foreach ($file in $manifests) {
+            Write-Host "===== $($file.FullName.Substring($destination.Length).TrimStart('\')) ====="
+            Get-Content -LiteralPath $file.FullName -TotalCount 160
+          }
