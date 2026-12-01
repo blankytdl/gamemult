@@ -1,0 +1,136 @@
+name: GameLink Windows x64 (AVX1)
+
+on:
+  push:
+    branches:
+      - build/gamemult-windows
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    name: Build, test and package Windows x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GL_SOURCE_ARCHIVE: gamelink-host-and-play-WIP12-partial.zip
+      GL_VERSION: 0.0.0-dev
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Extract and verify source archive
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test -s "$GL_SOURCE_ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/gamelink-source"
+          unzip -q "$GL_SOURCE_ARCHIVE" -d "$RUNNER_TEMP/gamelink-source"
+          SRC="$RUNNER_TEMP/gamelink-source/gamelink-src-phase15-native"
+          test -f "$SRC/CMakeLists.txt"
+          test -f "$SRC/scripts/build-mingw-deps.sh"
+          test -f "$SRC/scripts/build-windows-mingw.sh"
+          test -f "$SRC/scripts/test-windows-wine.sh"
+          test -f "$SRC/scripts/package-windows.sh"
+          chmod +x "$SRC"/scripts/*.sh
+          echo "GL_SOURCE_DIR=$SRC" >> "$GITHUB_ENV"
+          echo "Extracted source root: $SRC"
+          printf '\nProject build files:\n'
+          find "$SRC" -maxdepth 2 -type f \( -name 'CMakeLists.txt' -o -name '*.sh' -o -name '*.yml' \) | sort
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: false
+
+      - name: Install MinGW, CMake, Wine and packaging tools
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            g++-mingw-w64-x86-64 cmake ninja-build protobuf-compiler \
+            binutils-mingw-w64-x86-64 nsis p7zip-full zip unzip \
+            wine64 xvfb patch perl
+
+      - name: Cache MinGW dependencies
+        uses: actions/cache@v4
+        with:
+          path: /opt/mingw-deps
+          key: mingw-deps-gamelink-wip12-${{ hashFiles('gamelink-host-and-play-WIP12-partial.zip') }}-v1
+
+      - name: Build pinned MinGW dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo mkdir -p /opt/mingw-deps
+          sudo chown "$USER":"$USER" /opt/mingw-deps
+          "$GL_SOURCE_DIR/scripts/build-mingw-deps.sh" /opt/mingw-deps
+
+      - name: Cross-build Windows executables (AVX1 maximum)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          scripts/build-windows-mingw.sh "$GL_VERSION" build-mingw
+
+      - name: Run Windows C++ and GUI tests under Wine
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          scripts/test-windows-wine.sh build-mingw
+
+      - name: Test Go packages and build Windows relay server
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          (cd pkg && go vet ./... && go test -count=1 ./...)
+          (cd services/server && go vet ./... && go test -count=1 ./...)
+          mkdir -p build-mingw
+          (cd services/server && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go build -trimpath -o ../../build-mingw/gamelink-server.exe ./cmd/gamelink-server)
+          test -s build-mingw/gamelink-server.exe
+
+      - name: Fetch pinned Wintun and Goldberg compatibility DLLs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          scripts/fetch-wintun.sh build-mingw/wintun
+          scripts/fetch-gbe.sh
+
+      - name: Verify AVX1-only instruction set
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          for exe in gamelink gamelink-svc gl_ctl gamelink-overlay; do
+            test -s "build-mingw/$exe.exe"
+            scripts/check-cpu-features.sh "build-mingw/$exe.exe" --strict
+          done
+          test -s build-mingw/gamelink-server.exe
+
+      - name: Package portable ZIP, installer and checksums
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          scripts/package-windows.sh "$GL_VERSION" build-mingw
+          test -s "dist/GameLink-$GL_VERSION-portable.zip"
+          test -s "dist/GameLink-$GL_VERSION-Setup.exe"
+          test -s dist/SHA256SUMS.txt
+          ls -lah dist
+
+      - name: Upload Windows x64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLink-Windows-x64-AVX1
+          path: ${{ runner.temp }}/gamelink-source/gamelink-src-phase15-native/dist/*
+          if-no-files-found: error
+          retention-days: 30
