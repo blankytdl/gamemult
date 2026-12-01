@@ -22,9 +22,10 @@ jobs:
         run: |
           $archive = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter '*.zip' -File | Select-Object -First 1
           if (-not $archive) { throw 'GameLink source ZIP not found.' }
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $env:GITHUB_WORKSPACE -Force
           $destination = Join-Path $env:GITHUB_WORKSPACE 'gamelink-src-phase15-native'
-          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $destination -Force
           if (-not (Test-Path (Join-Path $destination 'CMakeLists.txt'))) { throw 'CMakeLists.txt missing after extraction.' }
+          Write-Host "Extracted source: $destination"
 
       - name: Set up MSVC x64
         uses: ilammy/msvc-dev-cmd@v1
