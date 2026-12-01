@@ -108,7 +108,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /opt/mingw-deps
-          key: mingw-deps-gamelink-wip12-\${{ hashFiles('gamelink-host-and-play-WIP12-partial.zip') }}-v1
+          key: mingw-deps-gamelink-wip12-${{ hashFiles('gamelink-host-and-play-WIP12-partial.zip') }}-v1
 
       - name: Build pinned MinGW dependencies
         shell: bash
@@ -197,6 +197,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: GameLink-Windows-x64-AVX1
-          path: \${{ runner.temp }}/gamelink-source/gamelink-src-phase15-native/dist/*
+          path: ${{ runner.temp }}/gamelink-source/gamelink-src-phase15-native/dist/*
           if-no-files-found: error
           retention-days: 30
