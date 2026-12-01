@@ -58,6 +58,7 @@ jobs:
                   "social/core/node_call.cpp",
                   "social/core/node_cache.cpp",
                   "social/core/node_roompic.cpp",
+                  "social/core/media/mediacrypto.cpp",
               ]
               # The source snapshot may keep the v2 manifest parser in a separate
               # translation unit. Add any implementation file not already in the
