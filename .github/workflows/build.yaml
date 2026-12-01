@@ -125,12 +125,30 @@ jobs:
           cd "$GL_SOURCE_DIR"
           scripts/build-windows-mingw.sh "$GL_VERSION" build-mingw
 
-      - name: Run Windows C++ and GUI tests under Wine
+      - name: Run Windows C++ and GUI tests under Wine (diagnostic)
         shell: bash
         run: |
           set -euxo pipefail
           cd "$GL_SOURCE_DIR"
-          scripts/test-windows-wine.sh build-mingw
+          echo "===== test-windows-wine.sh ====="
+          sed -n '1,260p' scripts/test-windows-wine.sh
+          echo "===== Wine / display environment ====="
+          command -v wine || true
+          command -v wine64 || true
+          command -v xvfb-run || true
+          echo "DISPLAY=${DISPLAY:-<unset>}"
+          set +e
+          bash -x scripts/test-windows-wine.sh build-mingw 2>&1 | tee "$RUNNER_TEMP/wine-tests.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "WINE_TEST_EXIT=$rc"
+          echo "===== generated logs and test outputs ====="
+          find . "$RUNNER_TEMP" -maxdepth 5 -type f \\( -name '*.log' -o -name '*test*.txt' \\) -print 2>/dev/null | sort | head -150
+          while IFS= read -r file; do
+            echo "===== $file ====="
+            tail -250 "$file" || true
+          done < <(find . "$RUNNER_TEMP" -maxdepth 5 -type f \\( -name '*.log' -o -name '*test*.txt' \\) -print 2>/dev/null | sort | head -50)
+          exit "$rc"
 
       - name: Test Go packages and build Windows relay server
         shell: bash
