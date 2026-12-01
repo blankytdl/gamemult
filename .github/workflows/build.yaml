@@ -125,30 +125,31 @@ jobs:
           cd "$GL_SOURCE_DIR"
           scripts/build-windows-mingw.sh "$GL_VERSION" build-mingw
 
-      - name: Run Windows C++ and GUI tests under Wine (diagnostic)
+      - name: Fix Wine prefix location for GitHub runner
         shell: bash
         run: |
           set -euxo pipefail
           cd "$GL_SOURCE_DIR"
-          echo "===== test-windows-wine.sh ====="
-          sed -n '1,260p' scripts/test-windows-wine.sh
-          echo "===== Wine / display environment ====="
-          command -v wine || true
-          command -v wine64 || true
-          command -v xvfb-run || true
-          echo "DISPLAY=${DISPLAY:-<unset>}"
-          set +e
-          bash -x scripts/test-windows-wine.sh build-mingw 2>&1 | tee "$RUNNER_TEMP/wine-tests.log"
-          rc=${PIPESTATUS[0]}
-          set -e
-          echo "WINE_TEST_EXIT=$rc"
-          echo "===== generated logs and test outputs ====="
-          find . "$RUNNER_TEMP" -maxdepth 5 -type f \\( -name '*.log' -o -name '*test*.txt' \\) -print 2>/dev/null | sort | head -150
-          while IFS= read -r file; do
-            echo "===== $file ====="
-            tail -250 "$file" || true
-          done < <(find . "$RUNNER_TEMP" -maxdepth 5 -type f \\( -name '*.log' -o -name '*test*.txt' \\) -print 2>/dev/null | sort | head -50)
-          exit "$rc"
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path("scripts/test-windows-wine.sh")
+          s = p.read_text(encoding="utf-8")
+          old = "export WINEPREFIX=/tmp/gl-wineprefix"
+          new = 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"\\nmkdir -p "$WINEPREFIX"'
+          if old in s:
+              s = s.replace(old, new, 1)
+          elif 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"' not in s:
+              raise SystemExit("Could not locate hard-coded Wine prefix in test script")
+          p.write_text(s, encoding="utf-8")
+          print("Wine prefix:", [line for line in s.splitlines() if "WINEPREFIX=" in line][:3])
+          PYCODE
+
+      - name: Run Windows C++ and GUI tests under Wine
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GL_SOURCE_DIR"
+          bash -x scripts/test-windows-wine.sh build-mingw
 
       - name: Test Go packages and build Windows relay server
         shell: bash
