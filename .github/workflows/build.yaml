@@ -134,13 +134,16 @@ jobs:
           from pathlib import Path
           p = Path("scripts/test-windows-wine.sh")
           s = p.read_text(encoding="utf-8")
-          old = "export WINEPREFIX=/tmp/gl-wineprefix"
-          new = 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"' + chr(10) + 'mkdir -p "$WINEPREFIX"'
-          if old in s:
-              s = s.replace(old, new, 1)
-          elif 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"' not in s:
-              raise SystemExit("Could not locate hard-coded Wine prefix in test script")
-          p.write_text(s, encoding="utf-8")
+          lines = s.splitlines()
+          target = next((i for i, line in enumerate(lines) if "WINEPREFIX" in line and "gl-wineprefix" in line), None)
+          desired = 'export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gl-wineprefix}"'
+          if target is not None:
+              lines[target] = desired
+              if target + 1 >= len(lines) or 'mkdir -p "$WINEPREFIX"' not in lines[target + 1]:
+                  lines.insert(target + 1, 'mkdir -p "$WINEPREFIX"')
+          elif not any(desired in line for line in lines):
+              raise SystemExit("Could not find a WINEPREFIX assignment mentioning gl-wineprefix")
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
           print("Wine prefix:", [line for line in s.splitlines() if "WINEPREFIX=" in line][:3])
           PYCODE
 
