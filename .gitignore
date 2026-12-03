@@ -1,0 +1,6 @@
+build/
+gns/
+gns-build/
+gns-install/
+compat/gbe/
+*.exe

@@ -1,0 +1,22 @@
+// Control and page identifiers of the native GameLink window (shared with the UI test driver).
+#pragma once
+enum {
+  ID_TAB = 100, ID_BANNER, ID_STATUSBAR,
+  // pages (child windows that hold the controls of one tab)
+  ID_PAGE_PLAY = 150, ID_PAGE_FRIENDS, ID_PAGE_LAN, ID_PAGE_DIAG, ID_PAGE_SETTINGS, ID_PAGE_CHAT,
+  // Play: setup
+  C_GAME = 200, S_GAMEINFO, B_ADDFOLDER, G_HOST, E_HOSTPW, K_APPROVAL, K_LAN, K_ANNOUNCE, K_RELAY, B_HOST, G_JOIN, E_INVITE, E_JOINPW, B_JOIN, S_LAUNCH, B_CHANGEEXE, K_AUTOPLAY, K_OWNSERVER,
+  // Play: session
+  S_SESSION = 240, S_JOINMSG, E_MYINVITE, B_COPYINVITE, L_PEERS, L_PENDING, B_APPROVE, B_DENY, B_KICK, B_BAN, B_LEAVE, E_LOG,
+  // Friends
+  E_MYKEY = 270, B_COPYKEY, K_ONLINE, E_FRIENDKEY, B_ADDFRIEND, L_FRIENDS, B_FRIENDJOIN, B_FRIENDREMOVE, L_REQUESTS, B_ACCEPT, B_DECLINE,
+  // Chat tab (the embedded Qt chat app; these controls only show while it is not running)
+  S_CHATMSG = 350, B_CHATRETRY, B_CHATSTANDALONE,
+  // Local network
+  L_LAN = 300, B_LANJOIN,
+  // Connection test
+  B_RUNDIAG = 310, L_DIAG,
+  // Settings
+  E_SERVERS = 330, E_NAME, C_TCPRELAY, B_SAVESET, S_VERSION, E_UPDURL, B_CHECKUPD, S_UPDMSG, B_APPLYUPD, E_PUBHOST
+};
+#define GL_WINDOW_CLASS L"GameLinkMainWindow"

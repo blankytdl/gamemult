@@ -1,0 +1,22 @@
+# Cross-compile for 64-bit Windows from Linux with MinGW-w64 (used to build the Windows executables without a Windows machine).
+# Dependencies (static OpenSSL, protobuf, GameNetworkingSockets) live under $GL_MINGW_PREFIX (default /opt/mingw-deps).
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc-posix)
+set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++-posix)
+set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+if(NOT DEFINED ENV{GL_MINGW_PREFIX})
+  set(_p /opt/mingw-deps)
+else()
+  set(_p $ENV{GL_MINGW_PREFIX})
+endif()
+set(CMAKE_FIND_ROOT_PATH ${_p} /usr/x86_64-w64-mingw32)
+set(CMAKE_PREFIX_PATH ${_p})
+set(OPENSSL_ROOT_DIR ${_p})
+set(OPENSSL_USE_STATIC_LIBS ON)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-static -static-libgcc -static-libstdc++ -Wl,--whole-archive -lwinpthread -Wl,--no-whole-archive")   # whole-archive: with static linking std::thread otherwise calls null weak pthread symbols
+set(CMAKE_CXX_FLAGS_INIT "-mavx -mtune=generic")

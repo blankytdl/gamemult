@@ -1,0 +1,249 @@
+name: build
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - name: Test
+        working-directory: services/server
+        run: go vet ./... && go test -race -count=1 ./...
+      - name: Cross-build
+        working-directory: services/server
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o ../../dist/gamelink-server-windows-amd64.exe ./cmd/gamelink-server
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -o ../../dist/gamelink-server-linux-amd64 ./cmd/gamelink-server
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: gamelink-server, path: dist/ }
+  compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev p7zip-full binutils
+      - name: Fetch pinned GBE (SHA-256 verified)
+        run: scripts/fetch-gbe.sh
+      - name: Build and run compat tests (fake games + real GBE DLLs)
+        run: |
+          g++ -std=c++17 -O1 -o compat_test compat/tests/compat_test.cpp compat/src/compat.cpp compat/src/gbe_interfaces.cpp \
+            transport/src/identity.cpp transport/src/json.cpp -Icompat/include -Itransport/include -lcrypto
+          GBE_DIR=compat/gbe ./compat_test
+      - name: CPU feature report (informational; stock GBE needs an AVX1-only machine test)
+        run: scripts/check-cpu-features.sh compat/gbe/x64/steam_api64.dll || true
+  vlan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64
+      - name: Core tests (ASan/UBSan, fuzz) and firewall tests
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o vlan_test vlan/tests/vlan_test.cpp vlan/src/vlan.cpp transport/src/json.cpp -Ivlan/include -Itransport/include
+          ./vlan_test
+          g++ -std=c++17 -O1 -fsanitize=address,undefined -o firewall_test vlan/tests/firewall_test.cpp vlan/src/firewall.cpp -Ivlan/include
+          ./firewall_test
+      - name: Windows compile check (adapter, firewall, core)
+        run: |
+          for f in vlan/src/vlan.cpp vlan/src/firewall.cpp vlan/src/wintun_adapter.cpp; do
+            x86_64-w64-mingw32-g++ -std=c++17 -O1 -Wall -c $f -Ivlan/include -Itransport/include -o /dev/null; done
+  pkg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - working-directory: pkg
+        run: go vet ./... && go test -race -count=1 ./...
+  mingw-wine:
+    # Real Windows executables built on Linux with MinGW-w64 (no MSVC needed), then tested under Wine: the Windows builds of the C++
+    # tests and the native window driven against a fake service. Wine cannot run two GNS peers against each other, so networking
+    # between peers is covered by the Linux jobs and (when it runs) the native Windows job.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 cmake ninja-build protobuf-compiler binutils-mingw-w64-x86-64 nsis p7zip-full zip wine64 xvfb patch perl
+      - uses: actions/cache@v4
+        with:
+          path: /opt/mingw-deps
+          key: mingw-deps-${{ hashFiles('scripts/build-mingw-deps.sh', 'cmake/mingw-w64-x86_64.cmake', 'third_party/patches/*') }}
+      - run: sudo mkdir -p /opt/mingw-deps && sudo chown "$USER" /opt/mingw-deps && scripts/build-mingw-deps.sh /opt/mingw-deps
+      - name: Cross-build all executables (+ strict AVX1 check of our binaries)
+        run: |
+          VER="${GITHUB_REF_NAME#v}"; case "$GITHUB_REF" in refs/tags/v*) ;; *) VER="0.0.0-dev";; esac
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          scripts/build-windows-mingw.sh "$VER" build-mingw
+      - name: Tests of the Windows builds under Wine
+        run: scripts/test-windows-wine.sh build-mingw
+      - name: Package (portable zip + installer + checksums)
+        run: |
+          scripts/fetch-gbe.sh
+          scripts/package-windows.sh "$VER" build-mingw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gamelink-windows-x64-mingw
+          path: dist/*
+  cmake-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch binutils
+      - name: Patched GNS (pinned) installed to a prefix
+        run: |
+          git clone https://github.com/ValveSoftware/GameNetworkingSockets.git /tmp/gns
+          git -C /tmp/gns checkout d534c19aa760df3fb75fd20db13ba1932b8a5463
+          git clone https://github.com/zpostfacto/vjson.git /tmp/gns/src/external/vjson
+          git -C /tmp/gns/src/external/vjson checkout 2533ddd055e2cd61d44a5e6b8743acb9a33bfd5c
+          patch -p1 -d /tmp/gns < third_party/patches/0001-require-trusted-certs.patch
+          cmake -G Ninja -S /tmp/gns -B /tmp/gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/gns-install -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DCMAKE_CXX_FLAGS=-DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS
+          cmake --build /tmp/gns-build && cmake --install /tmp/gns-build
+      - name: Build GameLink and run the C++ tests
+        run: |
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/tmp/gns-install
+          cmake --build build && ctest --test-dir build --output-on-failure
+      - name: "End-to-end tests (real GNS - service core, password/approval/kick, revocation, games, friends, LAN discovery)"
+        working-directory: services/server
+        env: { GL_PEER: '${{ github.workspace }}/build/gl_peer', GL_VLAN_PEER: '${{ github.workspace }}/build/gl_vlan_peer', GL_AUTH_HELPER: '${{ github.workspace }}/build/gl_auth_helper', GL_SVC_PEER: '${{ github.workspace }}/build/gl_svc_peer' }
+        run: go vet ./... && go test -race -count=1 -timeout 900s ./...
+  transport-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch
+      - name: Fetch GameNetworkingSockets
+        run: |
+          git clone https://github.com/ValveSoftware/GameNetworkingSockets.git /tmp/gns
+          git -C /tmp/gns checkout d534c19aa760df3fb75fd20db13ba1932b8a5463
+      - name: Build patched GNS and run real P2P/auth tests
+        run: scripts/build-transport-linux.sh /tmp/gns
+  windows:
+    runs-on: windows-latest
+    env:
+      GNS_SHA: d534c19aa760df3fb75fd20db13ba1932b8a5463
+      VJSON_SHA: 2533ddd055e2cd61d44a5e6b8743acb9a33bfd5c
+      TRIPLET: x64-windows-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+      - name: Dependencies (static OpenSSL + protobuf via vcpkg)
+        shell: bash
+        run: vcpkg install openssl protobuf --triplet $TRIPLET
+      - name: Fetch + patch GameNetworkingSockets (pinned)
+        shell: bash
+        run: |
+          git clone https://github.com/ValveSoftware/GameNetworkingSockets.git gns
+          git -C gns checkout $GNS_SHA
+          git clone https://github.com/zpostfacto/vjson.git gns/src/external/vjson
+          git -C gns/src/external/vjson checkout $VJSON_SHA
+          git -C gns apply --check ../third_party/patches/0001-require-trusted-certs.patch
+          git -C gns apply ../third_party/patches/0001-require-trusted-certs.patch
+      - name: Build GNS (static, ICE, OpenSSL, AVX1 max)
+        shell: bash
+        run: |
+          TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -G Ninja -S gns -B gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/gns-install" \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL \
+            -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON \
+            -DCMAKE_CXX_FLAGS="/arch:AVX /DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS /EHsc"
+          cmake --build gns-build && cmake --install gns-build
+      - name: Fetch pinned GBE (SHA-256 verified)
+        shell: bash
+        run: |
+          export PATH="$PATH:/c/Program Files/7-Zip"
+          scripts/fetch-gbe.sh
+      - name: Fetch pinned Wintun (SHA-256 verified)
+        shell: bash
+        run: |
+          export PATH="$PATH:/c/Program Files/7-Zip"
+          scripts/fetch-wintun.sh build/wintun
+      - name: Build GameLink (Windows) and run tests
+        shell: bash
+        run: |
+          TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          VER="${GITHUB_REF_NAME#v}"; case "$GITHUB_REF" in refs/tags/v*) ;; *) VER="0.0.0-dev";; esac
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DGL_VERSION="$VER" \
+            -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: "Native window - UI scenarios on Windows (fake service)"
+        shell: pwsh
+        run: |
+          $env:GAMELINK_PIPE = '\\\\.\\pipe\\GLTest'; $env:GAMELINK_GUI_CONFIG = "$PWD\\gui-test.json"; $env:GL_UI_TEST_LOG = "$PWD\\ui-test.log"
+          '{"servers":["relay.example.ir:8443"],"name":"Alice","tcpRelay":"auto"}' | Set-Content gui-test.json
+          $svc = Start-Process build\\gl_fake_service.exe -PassThru; Start-Sleep 2
+          $p = Start-Process build\\gamelink_uitest.exe -PassThru -Wait; Get-Content ui-test.log; Stop-Process -Id $svc.Id -Force
+          if ($p.ExitCode -ne 0) { throw "UI scenarios failed" }
+      - name: Our binaries must not need more than AVX1 (i5-3470 class CPUs)
+        shell: bash
+        run: |
+          for f in gamelink gamelink-svc gl_ctl gamelink-overlay; do scripts/check-cpu-features.sh build/$f.exe --strict; done
+      - name: Service smoke test (console mode, control pipe; no adapter needed)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath build\gamelink-svc.exe -ArgumentList '--console' -PassThru -NoNewWindow
+          try {
+            $r = build\gl_ctl.exe '{"cmd":"ping"}'; Write-Host $r; if ($LASTEXITCODE -ne 0) { throw "ping failed" }
+            $r = build\gl_ctl.exe '{"cmd":"status"}'; Write-Host $r; if ($r -notmatch '"state":"idle"') { throw "status not idle" }
+            $r = build\gl_ctl.exe '{"cmd":"identity"}'; Write-Host $r; if ($r -notmatch '"key":"[0-9a-f]{64}"') { throw "no identity (DPAPI?)" }
+            $r = build\gl_ctl.exe '{"cmd":"profiles"}'; if ($r -notmatch 'generals-zh') { throw "profiles not found next to the exe" }
+            $r = build\gl_ctl.exe '{"cmd":"nope"}'; if ($LASTEXITCODE -ne 1) { throw "bad command must fail" }
+          } finally { Stop-Process -Id $p.Id -Force }
+      - name: Package (portable zip + installer + checksums)
+        shell: bash
+        run: |
+          choco install nsis -y --no-progress >/dev/null || true
+          export PATH="$PATH:/c/Program Files/7-Zip:/c/Program Files (x86)/NSIS"
+          scripts/package-windows.sh "$VER" build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gamelink-windows-x64
+          path: dist/*
+  windows-x86:
+    # Optional: proves the 32-bit toolchain builds the same code. 32-bit GAMES do not need this: the 32-bit Goldberg DLL
+    # (bundled) is what loads into them; the service and UI are 64-bit.
+    runs-on: windows-latest
+    continue-on-error: true
+    env:
+      GNS_SHA: d534c19aa760df3fb75fd20db13ba1932b8a5463
+      VJSON_SHA: 2533ddd055e2cd61d44a5e6b8743acb9a33bfd5c
+      TRIPLET: x86-windows-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x86 }
+      - name: Dependencies
+        shell: bash
+        run: vcpkg install openssl protobuf --triplet $TRIPLET
+      - name: GNS (pinned + patch)
+        shell: bash
+        run: |
+          git clone https://github.com/ValveSoftware/GameNetworkingSockets.git gns
+          git -C gns checkout $GNS_SHA
+          git clone https://github.com/zpostfacto/vjson.git gns/src/external/vjson
+          git -C gns/src/external/vjson checkout $VJSON_SHA
+          git -C gns apply ../third_party/patches/0001-require-trusted-certs.patch
+          TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -G Ninja -S gns -B gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/gns-install" \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL \
+            -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON \
+            -DCMAKE_CXX_FLAGS="/arch:AVX /DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS /EHsc"
+          cmake --build gns-build && cmake --install gns-build
+      - name: GameLink (x86) + tests
+        shell: bash
+        run: |
+          TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET \
+            -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON
+          cmake --build build && ctest --test-dir build --output-on-failure

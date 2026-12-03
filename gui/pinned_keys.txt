@@ -1,0 +1,2 @@
+# Release public keys (hex, one per line) that updates must be signed with. Empty = updates disabled.
+# Generate with: gl-release keygen -out release.key   (keep release.key offline)

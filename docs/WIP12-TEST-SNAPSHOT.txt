@@ -1,0 +1,43 @@
+GameLink WIP12 (partial) -- development test snapshot. NOT the final verification phase.
+Environment: Ubuntu 24.04 container, 1 CPU core, g++ 13 (C++17), Qt 6.4.2 (offscreen platform), libopus 1.4, libvpx 1.14.0, OpenSSL 3.0.13.
+Windows pieces: MinGW-w64 (g++ posix) cross-build + Wine 9.0 + Xvfb (SUPPLEMENTAL evidence only). NO real Windows machine, NO two-PC test, NO real microphone/speaker/monitor.
+
+== Linux, Qt-free core (g++ -O1 -fsanitize=address,undefined) ==
+media_test        343 passed, 0 failed
+audio_test        146 passed, 0 failed
+pcm_test          152 passed, 0 failed
+video_test        273 passed, 0 failed
+videopacket_test  598 passed, 0 failed
+voice_test         30 passed, 0 failed   (also clean under ThreadSanitizer)
+share_test         32 passed, 0 failed   (ASan/UBSan clean; under TSan: no data race reports, 2 timing checks slow out -- TSan slowdown)
+cache_test         30 passed, 0 failed
+overlaydata_test   15 passed, 0 failed
+call_test          87 checks, 0 failed
+cachenode_test     20 checks, 0 failed
+roompic_test       21 checks, 0 failed
+
+== Existing WIP11 suites (re-run with the WIP12 code) ==
+core_test         252 checks, 0 failed   (matches the WIP11 handoff)
+net_test          118 checks, 0 failed   (matches the WIP11 handoff)
+tcp_test           23 checks, 0 failed
+nodebackend_test   41 checks; 0 failed in 1 of 3 final runs, 1 failed in 2 of 3: the failing check is nodebackend_test.cpp:46
+                   (bAdded.size() == before + 2), which ALSO fails intermittently on the untouched WIP11 source. Not modified.
+                   (An earlier run failed at line 59 = a real WIP12 regression, see docs/WIP12-HANDOFF.md section 1b; fixed.)
+
+== Qt, offscreen ==
+voicebackend_test  42 checks, 0 failed
+voiceui_test       34 checks, 0 failed
+cachebackend_test  20 checks, 0 failed
+grouppic_test      24 checks, 0 failed
+sharebackend_test  43 checks, 0 failed
+shareui_test       36 checks, 0 failed
+overlay_test       92 checks, 0 failed
+shortcut_test      27 passed, 0 failed
+
+== Wine + MinGW (supplemental) ==
+gamelink_uitest.exe   143 checks, 0 failed (6 tabs, Chat tab with stand-in chat process)
+capture_test.exe       22 passed, 0 failed; window-pixel check NOT verified under Wine (needs real Windows)
+
+== NOT RUN ==
+Real Windows (any), Windows Qt build, installer, real two-PC voice/share/firewall, real audio devices, real monitor/window capture,
+AVX1 check on codec libraries, TSan/ASan over the whole Qt suites, the mandatory final verification phase.

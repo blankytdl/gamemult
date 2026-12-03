@@ -1,0 +1,135 @@
+[
+  {
+    "name": "valid",
+    "manifest": "{\"version\":\"1.2.3\",\"released\":1,\"notes\":\"n\",\"files\":[{\"name\":\"Setup.exe\",\"url\":\"https://example.org/Setup.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":10}]}",
+    "sig": "073bcd248e4ef49987d9be818968facad0b35aab708d1a8cc0a7a22fe91477f8e8e1630391cd5bf2d5e4d577abe68183ed543cd9e0afc247959954364afefb07",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": true
+  },
+  {
+    "name": "valid, key rotation (second pinned key signs)",
+    "manifest": "{\"version\":\"1.2.3\",\"released\":1,\"notes\":\"n\",\"files\":[{\"name\":\"Setup.exe\",\"url\":\"https://example.org/Setup.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":10}]}",
+    "sig": "68285a01921d95ea926b3fabd279f758b65da8f1fe3d8b968f6a242230be9a06e95adabacc61dae3a9a8c33023af084da3edc0e026c3b72f489c85ddb01eb102",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664\n5e423033044f56a13a686799487bcbfa63dd1e39204cec27dd39a26daa615628",
+    "ok": true
+  },
+  {
+    "name": "unpinned signer",
+    "manifest": "{\"version\":\"1.2.3\",\"released\":1,\"notes\":\"n\",\"files\":[{\"name\":\"Setup.exe\",\"url\":\"https://example.org/Setup.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":10}]}",
+    "sig": "d519de724d21458843c4a9101e1e4bc5baf58bef7b36d1919399eb6f589f964d1ec7e84eae7fdf2c1f1359e7cf869408901c414b71f10620c89c298abf4d7702",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "no pinned key",
+    "manifest": "{\"version\":\"1.2.3\",\"released\":1,\"notes\":\"n\",\"files\":[{\"name\":\"Setup.exe\",\"url\":\"https://example.org/Setup.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":10}]}",
+    "sig": "073bcd248e4ef49987d9be818968facad0b35aab708d1a8cc0a7a22fe91477f8e8e1630391cd5bf2d5e4d577abe68183ed543cd9e0afc247959954364afefb07",
+    "pinned": "",
+    "ok": false
+  },
+  {
+    "name": "tampered manifest",
+    "manifest": "{\"version\":\"1.2.3\",\"released\":1,\"notes\":\"n\",\"files\":[{\"name\":\"Setup.exe\",\"url\":\"https://example.org/Setup.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":10}]} ",
+    "sig": "073bcd248e4ef49987d9be818968facad0b35aab708d1a8cc0a7a22fe91477f8e8e1630391cd5bf2d5e4d577abe68183ed543cd9e0afc247959954364afefb07",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "short signature",
+    "manifest": "{\"version\":\"1.2.3\",\"released\":1,\"notes\":\"n\",\"files\":[{\"name\":\"Setup.exe\",\"url\":\"https://example.org/Setup.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":10}]}",
+    "sig": "073bcd248e4ef49987d9",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "path traversal name",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"../evil.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "a59809402444d05cdfe7bdce15947631391131100049c3a456d38ead28e5ef97d2decff27f2de58a650c3f604ca1318dda00f852e925ffbc44b81634cbd1dd01",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "windows path name",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"C:\\\\evil.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "501385904389bd89dcb99e4687562a534ec6b923e420f365ccc885743b8e37a5366175173f194accfb5ae6c8f415a61baa161770aca66285eed03eb7f705250c",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "dot file name",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\".hidden\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "f4c05d69b5380c53a3ca1278f6d02d568233baecb96c5b1025171f4c12d8541b884c179be1a953b1b264b0639e55cc85b15d8e354360d453abc74ca4cc95df08",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "http download",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"http://example.org/a.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "c528c230806fd9dc7a9a79994111bf4bbf4e49a0e174d0225aef4247dd8acd741995cf638ec9cd8e3f10ff9098d6e8cd418b8695040b031319c479b955dc250c",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "loopback http allowed (tests)",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"http://127.0.0.1:8080/a.exe\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "b4d3af21763ebb802a706cc85f59a41f63f625087db63a8c08a80067f9826f4f5e4ba287d3c516fcea61cebb15cfe7aba03ede446f75bc962fdc2f206f3d060a",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": true
+  },
+  {
+    "name": "bad hash",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"https://x/y\",\"sha256\":\"zz\",\"size\":1}]}",
+    "sig": "1d10c5248cc3ee7dcf0d0c3136ee14877c02d8f998681f4735d92d8e92d8ccc58b4cb9599ff6c49fdd5d4d4b4c9d1e1d0526474c5bc9d5fd71382813c2c8790f",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "zero size",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":0}]}",
+    "sig": "fb97ccd97b8656000332cd8c7156953ce4d9e0b4779b80a95062d69a8b8b96f1c7f233412aad66c09afd1d71f9e210463e7d92dd1db8ac4d74a94f7209fdd00f",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "huge size",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":999999999999}]}",
+    "sig": "227da1f764107f42517d46e435ef974456e7ecc2afb87cd28a8d3eb7b0a60e371036feed62d2d3a826c2bd6f509b17af268d0e42ef657a6cb972d51741a18108",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "bad version",
+    "manifest": "{\"version\":\"1.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "777971252e7a35421769661e8e56ea5235a9afba8519f08cac7524534c10898717817296bdb35f32dcbb02f8529022bd4a85c2f9a8631901b1b7d1a829fbfe09",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "leading zero version",
+    "manifest": "{\"version\":\"01.0.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "240ecfcccc50a31998db5052e0dcd48bd667b0a3af60702fc4873d75ea3a551d21a1e9416fe702a6fd69b11db6e6b24166ed617e11ed40f1b018b08057c0540d",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "no files",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[]}",
+    "sig": "3572eedd2656321d24bbd7ebc5b65720f92b05539be833b09dd5a3040d2fd5f9cca283cf2e2b786f99eeae0539d6c1d195b5f1ab37ecf722886263f7b3a38602",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "unknown top-level field",
+    "manifest": "{\"version\":\"1.0.0\",\"run\":\"calc.exe\",\"files\":[{\"name\":\"a.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1}]}",
+    "sig": "10a682146e48db6b31d0ba103b99e689ece5aac903efa0d7355e500d2a1f9f2d96e680cc80e9eef00fd177ae5a6eaef8ec1057e1fd70ade04fc97b67a6205708",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  },
+  {
+    "name": "unknown file field",
+    "manifest": "{\"version\":\"1.0.0\",\"files\":[{\"name\":\"a.exe\",\"url\":\"https://x/y\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1,\"exec\":true}]}",
+    "sig": "b9f68acf29e51dbaa94edc476c47feb75aa4327a45b6950a53c16a674f3794352649684b1c2a1e7b81641f6b6afa21573d1881af2f7ac724a982c6c4013b500b",
+    "pinned": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "ok": false
+  }
+]

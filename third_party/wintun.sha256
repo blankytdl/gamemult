@@ -1,0 +1,5 @@
+# SHA-256 of wintun-0.14.1.zip (https://www.wintun.net/builds/wintun-0.14.1.zip).
+# UNVERIFIED: recorded from memory, not checked against a download in the environment this repo was written in.
+# scripts/fetch-wintun.sh refuses to use a download that does not match; if the first CI run fails here, verify
+# the printed hash against wintun.net / the WireGuard project, then replace the line below.
+07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun-0.14.1.zip

@@ -1,0 +1,22 @@
+# GameLink window (native)
+
+`gamelink.exe` is a plain Windows program (Win32 + common controls, per-monitor DPI aware, visual styles via its manifest): no browser, no web view, no local web server. It talks to the GameLink service over the control pipe (`\\.\pipe\GameLinkControl`, JSON commands from docs/SERVICE.md). Every pipe call runs on a worker thread and its answer returns to the window as a message, so the window never freezes while a host/join/connection test takes seconds. Closing it does not stop the service; a second launch brings the first window to the front.
+
+Tabs: **Play** (game picker with category and explanation, Add game folder… with the standard folder picker, Host and Join; during a session the same tab shows address, connection mode, members with ping and direct/relay, waiting players with Approve/Deny, Kick/Ban for the host, the invite with a Copy button, Leave, and the event log), **Friends** (your player key, Appear online, add by key, requests, friends with Join), **Local network** (sessions found without any server), **Connection test** (ping min/avg/max, jitter, lost replies, verdict per server), **Settings** (servers, name, UDP-blocked-network mode, signed updates).
+
+Settings are stored per Windows user in `%APPDATA%\GameLink\gui.json` (servers validated as `host:port`). Anything that fails is shown in a banner in plain words (service not running, wrong password, host declined, anti-cheat detected, adapter problem…).
+
+Signed updates: Settings -> Check for updates fetches `<address>` and `<address>.sig` with WinHTTP, verifies them with the portable verifier (`transport/src/update.cpp`: pinned Ed25519 release keys, strictly newer version, safe file names, https only), downloads the installer with a size cap and a SHA-256 check, then starts it (it asks for administrator rights itself). Updates stay disabled until a release key is pinned in `gui/pinned_keys.txt` (docs/RELEASE.md). The C++ verifier agrees with the Go verifier on 19 shared test vectors (`pkg/update/testdata/vectors.json`).
+
+## Host on this PC, Play (phase 15)
+- **No server needed.** With no GameLink server in Settings (or with "Host on this PC (no server needed)" ticked) *Host* sends `host` without `servers`; the service runs the server on the player's PC (see SERVICE.md). Settings has an optional **Public address** (IP or DDNS name, sent as `publicHost`).
+- **Warnings are shown, never hidden.** The service's `warnings` (CGNAT, double NAT, router refused the ports, no public address...) appear in the red banner right after Host and as "!" lines in the session box for as long as the session runs.
+- **Play.** Under the game picker: "Will start: <program>" with **Change…** (a file dialog; the choice is kept per game in gui.json under `exes`) and the box **Start the game for me, and end the session when it closes** (default on, `autoPlay`). With the box ticked the buttons read *Host and play* / *Join and play*.
+- The window (running as the player, not as the SYSTEM service) starts the game once the virtual adapter is up (a joiner: once the host let it in), with the program's folder as working directory. The game and everything it starts share one job object, so a launcher that starts the real game and exits does not count as "closed".
+- When the whole job has ended the window sends `leave` (the service restores the original Steam files). If that happens within 15 s the session is kept (it was probably only a launcher) and the player is told. A program that needs administrator rights cannot be started by the window: the player is told to start it from its shortcut, the session stays open.
+- Test hook: `GAMELINK_TEST_MINRUN_MS` replaces the 15 s.
+
+## Tests
+- `gamelink_uitest.exe`: the same window compiled with a second thread that drives it with Win32 messages (clicks, typing, list selection, tab changes) against `gl_fake_service.exe` and checks what the user would see: game picker and blocked games, host/join requests, session view, members/approvals/kick/ban, denial messages, friends, local network, connection test, settings validation and persistence, clipboard, visibility of the setup/session views. 61 checks; they pass under Wine (`scripts/test-windows-wine.sh`) and are run natively by the `windows` CI job.
+- The window has also been run under Wine against the real `gamelink-svc.exe` in console mode ("Service connected", real identity and game list).
+Overlay: `gamelink-overlay.exe` is a separate, injection-free window (docs/OVERLAY.md).

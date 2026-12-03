@@ -1,0 +1,129 @@
+package server
+
+import (
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"testing"
+	"time"
+)
+
+func startTunnelServer(t *testing.T) *Running {
+	r, err := Start(Config{HTTPAddr: "127.0.0.1:0", UDPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", STUNAddr: "127.0.0.1:0", TURNAddr: "127.0.0.1:0", TURNTLSAddr: "127.0.0.1:0", Region: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	return r
+}
+
+// dialTunnel connects like the real client: TLS whose certificate must be signed by the pinned CA key.
+func dialTunnel(t *testing.T, r *Running, caPub ed25519.PublicKey) (*tls.Conn, error) {
+	cfg := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+		if len(raw) == 0 {
+			return errors.New("no certificate")
+		}
+		leaf, err := x509.ParseCertificate(raw[0])
+		if err != nil {
+			return err
+		}
+		if !ed25519.Verify(caPub, leaf.RawTBSCertificate, leaf.Signature) {
+			return errors.New("certificate is not signed by the pinned CA")
+		}
+		now := time.Now()
+		if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+			return errors.New("certificate not valid now")
+		}
+		return nil
+	}}
+	return tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", r.TURNTLSAddr, cfg)
+}
+func frame(b []byte) []byte { return append([]byte{byte(len(b) >> 8), byte(len(b))}, b...) }
+
+func bindingRequest(txid [12]byte) []byte {
+	b := make([]byte, 20)
+	binary.BigEndian.PutUint16(b, 0x0001)
+	binary.BigEndian.PutUint32(b[4:], 0x2112A442)
+	copy(b[8:], txid[:])
+	return b
+}
+
+func TestTURNOverTLSTunnel(t *testing.T) {
+	r := startTunnelServer(t)
+	t.Run("only the pinned CA is accepted", func(t *testing.T) {
+		if c, err := dialTunnel(t, r, r.S.ca.pub); err != nil {
+			t.Fatalf("pinned CA must verify: %v", err)
+		} else {
+			c.Close()
+		}
+		other, _, _ := ed25519.GenerateKey(nil)
+		if c, err := dialTunnel(t, r, other); err == nil {
+			c.Close()
+			t.Fatal("a different CA key must be rejected")
+		}
+	})
+	t.Run("STUN binding works over the stream and reports the client's TCP address", func(t *testing.T) {
+		c, err := dialTunnel(t, r, r.S.ca.pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.Write(frame(nil)) // keep-alive frames are ignored
+		tx := [12]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+		c.Write(frame(bindingRequest(tx)))
+		c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		hdr := make([]byte, 2)
+		if _, err := io.ReadFull(c, hdr); err != nil {
+			t.Fatalf("no answer: %v", err)
+		}
+		resp := make([]byte, binary.BigEndian.Uint16(hdr))
+		io.ReadFull(c, resp)
+		if binary.BigEndian.Uint16(resp) != 0x0101 || string(resp[8:20]) != string(tx[:]) {
+			t.Fatalf("binding response: % x", resp)
+		}
+		if _, tcp := r.TURNPackets(); tcp != 1 {
+			t.Fatalf("tcp packets counted: %d", tcp)
+		}
+	})
+	t.Run("protocol violations hang up", func(t *testing.T) {
+		c, err := dialTunnel(t, r, r.S.ca.pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.Write([]byte{0xff, 0xff}) // 65535 > maxFrame
+		c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, err := c.Read(make([]byte, 1)); err == nil {
+			t.Fatal("oversized frame must close the connection")
+		}
+	})
+	t.Run("connections per address are limited", func(t *testing.T) {
+		var open []*tls.Conn
+		defer func() {
+			for _, c := range open {
+				c.Close()
+			}
+		}()
+		refused := 0
+		for i := 0; i < maxConnsPerIP+4; i++ {
+			c, err := dialTunnel(t, r, r.S.ca.pub)
+			if err != nil {
+				refused++
+				continue
+			}
+			open = append(open, c)
+			c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+			c.Write(frame(bindingRequest([12]byte{byte(i)})))
+			if _, err := io.ReadFull(c, make([]byte, 2)); err != nil {
+				refused++
+			}
+		}
+		if refused < 4 {
+			t.Fatalf("expected the extra connections to be refused, refused=%d", refused)
+		}
+	})
+}

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Builds libvpx (VP8 screen-share codec) for Windows x86-64 as a STATIC library that runs on an AVX1-only CPU (Intel i5-3470 class).
+#   scripts/build-libvpx.sh [prefix] [target]        default prefix /opt/mingw-deps, default target x86_64-win64-gcc
+# Needs: curl, tar, make, perl, yasm or nasm, and either the MinGW-w64 cross compiler on Linux (g++-mingw-w64-x86-64) or an MSYS2/MinGW shell on Windows.
+# Targets: x86_64-win64-gcc (MinGW, also used for the Wine test builds). For the MSVC chat build run this from an MSYS2 shell that has the MSVC
+# environment loaded with  TARGET=x86_64-win64-vs17  (and yasm/nasm on PATH): the result is vpxmd.lib / vpxmt.lib, which CMake already looks for.
+# What "AVX1-safe" means here: AVX2 and AVX-512 code is NOT compiled in at all (--disable-avx2 --disable-avx512). With run-time CPU detection the
+# library would still contain AVX2 functions that a static scan cannot tell apart from code that always runs, so they are removed instead.
+# SSE2/SSSE3/SSE4.1 and AVX1 paths stay and are chosen at run time (--enable-runtime-cpu-detect); the generic C fallback is always there.
+# Supply chain: the source tarball is checked against VPX_SHA256. The hash is NOT recorded in this repository yet (it could not be fetched when this script
+# was written): set VPX_SHA256 after verifying the tarball against the libvpx release notes, or run once with GL_ALLOW_UNPINNED=1 to print it.
+# NOT RUN: this script was written in a session with no compiler toolchain and no network. Treat the first run as the test.
+set -euo pipefail
+cd "$(dirname "$0")/.."; ROOT="$PWD"; PFX="${1:-/opt/mingw-deps}"; TARGET="${2:-${TARGET:-x86_64-win64-gcc}}"; W="${TMPDIR:-/tmp}/gl-libvpx"; mkdir -p "$W" "$PFX"
+VPX_TAG="${VPX_TAG:-v1.14.1}"; VPX_SHA256="${VPX_SHA256:-}"
+tarball="$W/libvpx-$VPX_TAG.tar.gz"
+if [ ! -f "$tarball" ]; then curl -fsSL -o "$tarball" "https://codeload.github.com/webmproject/libvpx/tar.gz/refs/tags/$VPX_TAG"; fi
+got="$(sha256sum "$tarball" | cut -d' ' -f1)"
+if [ -n "$VPX_SHA256" ]; then
+  [ "$got" = "$VPX_SHA256" ] || { echo "ERROR: libvpx $VPX_TAG tarball hash $got does not match VPX_SHA256" >&2; rm -f "$tarball"; exit 1; }
+elif [ "${GL_ALLOW_UNPINNED:-0}" = 1 ]; then
+  echo "WARNING: building an UNPINNED libvpx. tarball sha256 = $got  (record it as VPX_SHA256 once verified)" >&2
+else
+  echo "ERROR: VPX_SHA256 is not set. The tarball hash is $got . Verify it, then re-run with VPX_SHA256=$got (or GL_ALLOW_UNPINNED=1 to accept it knowingly)." >&2; exit 1
+fi
+rm -rf "$W/src" "$W/build"; mkdir -p "$W/src" "$W/build"; tar xzf "$tarball" -C "$W/src" --strip-components=1
+cross=""; case "$TARGET" in *-gcc) if [ "$(uname -s)" = Linux ]; then cross="x86_64-w64-mingw32-"; fi ;; esac
+( cd "$W/build" && CROSS="$cross" "$W/src/configure" --target="$TARGET" --prefix="$PFX" \
+    --enable-vp8 --disable-vp9 --enable-static --disable-shared --enable-runtime-cpu-detect \
+    --disable-avx2 --disable-avx512 --disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-install-docs --disable-install-bins \
+  && make -j"$(nproc 2>/dev/null || echo 2)" && make install )
+echo "libvpx $VPX_TAG installed in $PFX (target $TARGET)"
+# AVX1 gate: any AVX2 / FMA / BMI / AVX-512 instruction in the produced static library fails the build. Function names are NOT trusted (GL_DISPATCH_ALLOW='^$').
+lib="$(ls "$PFX"/lib/libvpx.a "$PFX"/lib/vpxmd.lib "$PFX"/lib/vpxmt.lib 2>/dev/null | head -1 || true)"
+if [ -n "$lib" ]; then
+  OD="${OBJDUMP:-${cross}objdump}"; command -v "$OD" >/dev/null 2>&1 || OD=objdump
+  GL_DISPATCH_ALLOW='^$' OBJDUMP="$OD" scripts/check-cpu-features.sh "$lib" --strict && echo "AVX1 check passed for $lib"
+else
+  echo "WARNING: no libvpx library found in $PFX/lib to check" >&2
+fi

@@ -1,0 +1,29 @@
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_connections.cpp	2026-11-13 00:32:34.239541605 +0000
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_connections.cpp	2026-11-13 00:32:34.868598149 +0000
+@@ -1797,20 +1797,16 @@
+ {
+ 	// Base class - we will not attempt connections without a local cert,
+ 	// unless we are running in a way that is configured without one
+-	if ( !m_pSteamNetworkingSocketsInterface->BCanRequestCert() )
+-		return k_EUnsignedCert_Allow;
+-	else
+-		return k_EUnsignedCert_Disallow;
++	// GameLink: never connect without a certificate from a trusted CA.
++	return k_EUnsignedCert_Disallow;
+ }
+ 
+ EUnsignedCert CSteamNetworkConnectionBase::AllowRemoteUnsignedCert()
+ {
+-	#ifdef STEAMNETWORKINGSOCKETS_OPENSOURCE
+-		// We don't have a cert authority.  We probably ought to make this customizable
+-		return k_EUnsignedCert_Allow;
+-	#else
+-		return k_EUnsignedCert_Disallow;
+-	#endif
++	// GameLink: upstream open-source builds accept ANY remote cert here (unsigned or
++	// signed by an unknown CA), which makes identities spoofable.  Require a cert
++	// that chains to a CA we trust (CertStore).  See third_party/patches/.
++	return k_EUnsignedCert_Disallow;
+ }
+ 
+ ESteamNetConnectionEnd CSteamNetworkConnectionBase::CheckRemoteCert( const CertAuthScope *pCACertAuthScope, SteamNetworkingErrMsg &errMsg )
