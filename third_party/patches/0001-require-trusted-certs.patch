@@ -27,3 +27,18 @@
  }
  
  ESteamNetConnectionEnd CSteamNetworkConnectionBase::CheckRemoteCert( const CertAuthScope *pCACertAuthScope, SteamNetworkingErrMsg &errMsg )
+
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
+@@ -1254,7 +1254,9 @@
+ 	for ( const netadr_t &srv : m_vecTURNServers )
+ 	{
+-		if ( ClassifyIP( srv ) & k_nIPClassify_LAN )
++		// GameLink: the TLS tunnel exposes TURN through a loopback UDP endpoint.
++		// Treat that local endpoint like a LAN TURN server so private peer IPs
++		// receive the TURN permissions required for relayed packets.
++		if ( ClassifyIP( srv ) & ( k_nIPClassify_LAN | k_nIPClassify_Localhost ) )
+ 		{
+ 			m_bAnyTURNServerLANAddress = true;
+ 			break;
+ 		}
