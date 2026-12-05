@@ -4,6 +4,14 @@
 #include <QImage>
 #include <QPixmap>
 #include <QScreen>
+#include <QThread>
+#if defined( GL_HAVE_QSCREENCAPTURE ) && QT_VERSION >= QT_VERSION_CHECK( 6, 5, 0 )
+#define GL_QSCREENCAPTURE_ACTIVE 1
+#include <QMediaCaptureSession>
+#include <QScreenCapture>
+#include <QVideoFrame>
+#include <QVideoSink>
+#endif
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -33,6 +41,34 @@ private:
 	}
 	QString id_; std::atomic<int> fps_{ 30 }; std::atomic<bool> running_{ false }; bool stop_ = false; std::mutex mu_; std::condition_variable cv_; std::thread th_;
 };
+#ifdef GL_QSCREENCAPTURE_ACTIVE
+// Qt 6.5+ screen capture (QScreenCapture -> QMediaCaptureSession -> QVideoSink). Everything lives on the GUI thread (Qt requires it), so onFrame is called from the GUI thread
+// here, not from a capture thread: the sender copies the frame before it returns, like with the other capturers. It has NO cursor control and NO frame-rate setting of its own: the
+// requested fps is enforced by dropping frames. Screens only (no window capture). Opt-in: GL_QSCREENCAPTURE=1. Written without Qt 6.5 at hand: never compiled or run.
+class QtScreenCapture : public media::Capturer {
+public:
+	~QtScreenCapture() override { Stop(); }
+	bool Start( const media::CaptureSource &src, int fps, bool, std::string &err ) override {
+		bool ok = false; onGui( [&] { ok = startGui( src, fps, err ); } ); return ok;
+	}
+	void Stop() override { onGui( [this] { stopGui(); } ); }
+	void SetCursor( bool ) override {} void SetFps( int f ) override { fps_ = qBound( 1, f, 60 ); }
+private:
+	static void onGui( const std::function<void()> &f ) { if( QThread::currentThread() == QCoreApplication::instance()->thread() ) f(); else QMetaObject::invokeMethod( QCoreApplication::instance(), f, Qt::BlockingQueuedConnection ); }
+	bool startGui( const media::CaptureSource &src, int fps, std::string &err ) {
+		if( cap_ ) { err = "already capturing"; return false; } QScreen *scr = nullptr; const QString id = QString::fromStdString( src.id );
+		for( QScreen *s : QGuiApplication::screens() ) if( ( "screen:" + s->name() ) == id ) scr = s; if( !scr ) { err = "that display is not available"; return false; }
+		fps_ = qBound( 1, fps, 60 ); cap_ = new QScreenCapture; sess_ = new QMediaCaptureSession; sink_ = new QVideoSink; cap_->setScreen( scr ); sess_->setScreenCapture( cap_ ); sess_->setVideoSink( sink_ ); last_ = {};
+		QObject::connect( sink_, &QVideoSink::videoFrameChanged, sink_, [this]( const QVideoFrame &f ) {
+			auto now = std::chrono::steady_clock::now(); if( last_.time_since_epoch().count() && now - last_ < std::chrono::milliseconds( 1000 / fps_ ) ) return; last_ = now;
+			QImage im = f.toImage(); if( im.isNull() || im.width() < 16 ) return; im = im.convertToFormat( QImage::Format_RGB32 ); if( onFrame ) onFrame( im.constBits(), im.width(), im.height(), int( im.bytesPerLine() ) ); } );
+		QObject::connect( cap_, &QScreenCapture::errorOccurred, sink_, [this]( QScreenCapture::Error, const QString &msg ) { if( onLost ) onLost( msg.isEmpty() ? std::string( "The shared display is no longer available. Choose a screen to share again." ) : msg.toStdString() ); } );
+		cap_->start(); if( !cap_->isActive() ) { /* start() is asynchronous: an error arrives through errorOccurred */ } return true;
+	}
+	void stopGui() { if( !cap_ ) return; cap_->stop(); delete sink_; delete sess_; delete cap_; sink_ = nullptr; sess_ = nullptr; cap_ = nullptr; }
+	QScreenCapture *cap_ = nullptr; QMediaCaptureSession *sess_ = nullptr; QVideoSink *sink_ = nullptr; std::atomic<int> fps_{ 30 }; std::chrono::steady_clock::time_point last_{};
+};
+#endif
 }
 QList<ShareSource> ListShareSources() {
 	QList<ShareSource> out;
@@ -46,6 +82,9 @@ QList<ShareSource> ListShareSources() {
 std::unique_ptr<media::Capturer> MakeCapturer() {
 #ifdef _WIN32
 	if( auto c = media::MakeNativeCapturer() ) return c;
+#endif
+#ifdef GL_QSCREENCAPTURE_ACTIVE
+	if( qEnvironmentVariableIntValue( "GL_QSCREENCAPTURE" ) == 1 ) return std::make_unique<QtScreenCapture>();   // opt-in, see the class comment
 #endif
 	return std::make_unique<QtGrab>();
 }

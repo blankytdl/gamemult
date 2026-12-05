@@ -5,8 +5,21 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QSystemTrayIcon>
+#ifdef _WIN32
+#include <shellapi.h>
+#include <shlobj.h>
+#endif
 namespace gl::social {
+static bool WindowsQuiet() {
+#ifdef _WIN32
+	QUERY_USER_NOTIFICATION_STATE st = QUNS_ACCEPTS_NOTIFICATIONS; if ( FAILED( SHQueryUserNotificationState( &st ) ) ) return false;
+	return st == QUNS_BUSY || st == QUNS_RUNNING_D3D_FULL_SCREEN || st == QUNS_PRESENTATION_MODE || st == QUNS_QUIET_TIME;
+#else
+	return false;
+#endif
+}
 Notifier::Notifier( ChatBackend *b, QObject *parent ) : QObject( parent ), b_( b ) {
+	osQuiet_ = WindowsQuiet;
 	active_ = [] { return QGuiApplication::applicationState() == Qt::ApplicationActive; };
 	connect( b_, &ChatBackend::messageAdded, this, &Notifier::onMessage ); connect( b_, &ChatBackend::incomingCall, this, &Notifier::onIncomingCall );
 }
@@ -14,6 +27,7 @@ Notifier::Verdict Notifier::judge( bool own ) const {
 	if ( !b_->settings().desktopNotifications ) return Verdict::Off;
 	if ( own ) return Verdict::OwnMessage;
 	if ( b_->notificationsSuppressed() ) return Verdict::HiddenWhileSharing;   // the flag from Settings > Screen share, true only while we are actually sharing
+	if ( b_->settings().notifyRespectDnd && osQuiet_ && osQuiet_() ) return Verdict::OsQuiet;
 	if ( active_ && active_() ) return Verdict::WindowActive;                   // you are looking at GameLink: the chat itself is the notification
 	return Verdict::Show;
 }

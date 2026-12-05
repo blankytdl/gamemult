@@ -1,5 +1,4 @@
 #include <gl/session.h>
-#include <algorithm>
 #include <chrono>
 #include <cstring>
 

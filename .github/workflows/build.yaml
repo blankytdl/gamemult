@@ -247,3 +247,22 @@ jobs:
           cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET \
             -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON
           cmake --build build && ctest --test-dir build --output-on-failure
+
+  chat-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install chat and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ cmake ninja-build libssl-dev libopus-dev libvpx-dev qt6-base-dev qt6-multimedia-dev libgl1-mesa-dev libpulse-dev p7zip-full binutils python3
+      - name: Check settings and source invariants
+        run: |
+          python3 scripts/check-settings-keys.py
+          python3 scripts/check-swallowed-comments.py $(git ls-files '*.cpp' '*.h')
+      - name: Build and run chat, voice, sharing, settings and transfer tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          SAN: ""
+        run: scripts/run-linux-tests-wip12.sh

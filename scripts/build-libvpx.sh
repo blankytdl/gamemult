@@ -7,21 +7,25 @@
 # What "AVX1-safe" means here: AVX2 and AVX-512 code is NOT compiled in at all (--disable-avx2 --disable-avx512). With run-time CPU detection the
 # library would still contain AVX2 functions that a static scan cannot tell apart from code that always runs, so they are removed instead.
 # SSE2/SSSE3/SSE4.1 and AVX1 paths stay and are chosen at run time (--enable-runtime-cpu-detect); the generic C fallback is always there.
-# Supply chain: the source tarball is checked against VPX_SHA256. The hash is NOT recorded in this repository yet (it could not be fetched when this script
-# was written): set VPX_SHA256 after verifying the tarball against the libvpx release notes, or run once with GL_ALLOW_UNPINNED=1 to print it.
-# NOT RUN: this script was written in a session with no compiler toolchain and no network. Treat the first run as the test.
+# Supply chain: the source tarball is checked against the hash pinned in scripts/libvpx.sha256 (VPX_SHA256 in the environment overrides it;
+# GL_ALLOW_UNPINNED=1 builds an unpinned tarball and prints its hash). The pinned hash was recorded on first download (trust on first use): compare it with the libvpx release if you need more.
+# Tested (WIP13): the MinGW-w64 cross build on Linux (x86_64-win64-gcc) completes and its own AVX1 check passes. NOT yet run: the MSVC target on Windows (the CI job does that).
 set -euo pipefail
 cd "$(dirname "$0")/.."; ROOT="$PWD"; PFX="${1:-/opt/mingw-deps}"; TARGET="${2:-${TARGET:-x86_64-win64-gcc}}"; W="${TMPDIR:-/tmp}/gl-libvpx"; mkdir -p "$W" "$PFX"
 VPX_TAG="${VPX_TAG:-v1.14.1}"; VPX_SHA256="${VPX_SHA256:-}"
+# the pinned hash lives in scripts/libvpx.sha256 ("<sha256>  <tag>" per line, '#' comments); VPX_SHA256 in the environment overrides it
+# '|| true' below: a hash file with no pinned line yet must not kill the script silently (set -e + pipefail)
+if [ -z "$VPX_SHA256" ] && [ -f "$ROOT/scripts/libvpx.sha256" ]; then VPX_SHA256="$( { grep -v '^#' "$ROOT/scripts/libvpx.sha256" || true; } | awk -v t="$VPX_TAG" '$2==t {print $1; exit}')"; fi
 tarball="$W/libvpx-$VPX_TAG.tar.gz"
 if [ ! -f "$tarball" ]; then curl -fsSL -o "$tarball" "https://codeload.github.com/webmproject/libvpx/tar.gz/refs/tags/$VPX_TAG"; fi
 got="$(sha256sum "$tarball" | cut -d' ' -f1)"
 if [ -n "$VPX_SHA256" ]; then
   [ "$got" = "$VPX_SHA256" ] || { echo "ERROR: libvpx $VPX_TAG tarball hash $got does not match VPX_SHA256" >&2; rm -f "$tarball"; exit 1; }
 elif [ "${GL_ALLOW_UNPINNED:-0}" = 1 ]; then
-  echo "WARNING: building an UNPINNED libvpx. tarball sha256 = $got  (record it as VPX_SHA256 once verified)" >&2
+  echo "WARNING: building an UNPINNED libvpx. tarball sha256 = $got" >&2
+  echo "After checking it against the libvpx release, pin it by adding this line to scripts/libvpx.sha256:  $got  $VPX_TAG" >&2
 else
-  echo "ERROR: VPX_SHA256 is not set. The tarball hash is $got . Verify it, then re-run with VPX_SHA256=$got (or GL_ALLOW_UNPINNED=1 to accept it knowingly)." >&2; exit 1
+  echo "ERROR: no pinned hash for libvpx $VPX_TAG (scripts/libvpx.sha256 or VPX_SHA256). The tarball hash is $got . Verify it, add \"$got  $VPX_TAG\" to scripts/libvpx.sha256, or re-run with GL_ALLOW_UNPINNED=1 to accept it knowingly." >&2; exit 1
 fi
 rm -rf "$W/src" "$W/build"; mkdir -p "$W/src" "$W/build"; tar xzf "$tarball" -C "$W/src" --strip-components=1
 cross=""; case "$TARGET" in *-gcc) if [ "$(uname -s)" = Linux ]; then cross="x86_64-w64-mingw32-"; fi ;; esac

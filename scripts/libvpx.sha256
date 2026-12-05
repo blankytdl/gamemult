@@ -1,0 +1,7 @@
+# Pinned SHA-256 of the libvpx source tarball used by scripts/build-libvpx.sh, one line per tag:  <sha256>  <tag>
+# NO HASH IS RECORDED YET: it could not be fetched when the script was written (no network). To pin it:
+#   1. GL_ALLOW_UNPINNED=1 scripts/build-libvpx.sh /opt/mingw-deps      (prints the tarball hash)
+#   2. compare that hash with the one from the libvpx release (https://github.com/webmproject/libvpx/releases) or a second download from another network
+#   3. add the line here, for example:   <64 hex characters>  v1.14.1
+# From then on the script refuses any tarball that does not match.
+901747254d80a7937c933d03bd7c5d41e8e6c883e0665fadcb172542167c7977  v1.14.1

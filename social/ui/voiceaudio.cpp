@@ -1,4 +1,7 @@
 #include "voiceaudio.h"
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include "../core/media/audiodsp.h"
 namespace gl::social {
 using media::kFrameSamples;
@@ -16,6 +19,15 @@ static QAudioDevice Pick( const QList<QAudioDevice> &l, const QAudioDevice &def,
 AudioWorker::AudioWorker( QObject *p ) : QObject( p ) { pumpT_ = new QTimer( this ); pumpT_->setInterval( 10 ); connect( pumpT_, &QTimer::timeout, this, &AudioWorker::pump ); }
 void AudioWorker::setEngine( std::shared_ptr<media::VoiceEngine> e ) { QMutexLocker l( &mu_ ); eng_ = std::move( e ); if( eng_ ) eng_->SetLowCpu( enhWant_.lowCpu ); }
 std::shared_ptr<media::VoiceEngine> AudioWorker::engine() { QMutexLocker l( &mu_ ); return eng_; }
+// Debug aid for tuning the enhancement on real devices: with the environment variable GL_AUDIO_DUMP=<folder> set, every reference frame (type 1), raw microphone frame (type 2) and
+// processed microphone frame (type 3) is appended to <folder>/audio-<time>.glad in the exact order the worker handled them, so tools/audioenhance_tune can replay a call offline.
+// THIS WRITES WHAT YOU SAY AND HEAR TO DISK. It is off unless the variable is set, and the file is never uploaded or referenced anywhere else. Header: "GLAD1\n", then records of
+// 1 byte type + 960 little-endian int16 samples.
+void AudioWorker::dumpFrame( char type, const int16_t *pcm ) {
+	static const QString dir = qEnvironmentVariable( "GL_AUDIO_DUMP" ); if( dir.isEmpty() ) return;
+	if( !dump_ ) { QDir().mkpath( dir ); dump_ = new QFile( dir + "/audio-" + QDateTime::currentDateTime().toString( "yyyyMMdd-HHmmss" ) + ".glad", this ); if( !dump_->open( QIODevice::WriteOnly ) ) { delete dump_; dump_ = nullptr; return; } dump_->write( "GLAD1\n", 6 ); }
+	dump_->write( &type, 1 ); dump_->write( reinterpret_cast<const char *>( pcm ), (qint64)kFrameSamples * 2 );   // x86 and ARM Windows are little-endian
+}
 void AudioWorker::setEnhancement( const media::EnhanceConfig &c ) { QMutexLocker l( &mu_ ); enhWant_ = c; enhDirty_ = true; if( eng_ ) eng_->SetLowCpu( c.lowCpu ); }
 void AudioWorker::ensureWatch() { if( md_ ) return; md_ = new QMediaDevices( this ); connect( md_, &QMediaDevices::audioInputsChanged, this, &AudioWorker::onInputsChanged ); connect( md_, &QMediaDevices::audioOutputsChanged, this, &AudioWorker::onOutputsChanged ); }
 void AudioWorker::startCapture( const QString &id ) { ensureWatch(); wantedMic_ = id; micWanted_ = true; micRetries_ = 0; openMic(); }
@@ -39,7 +51,7 @@ void AudioWorker::onMic() {
 	if( !io_ ) return; QByteArray b = io_->readAll(); if( b.isEmpty() ) return; toVoice_.Feed( (const uint8_t *)b.constData(), (size_t)b.size(), acc_ );
 	if( acc_.size() > size_t( kFrameSamples ) * 12 ) acc_.erase( acc_.begin(), acc_.end() - kFrameSamples * 4 );   // bounded: never let a stalled consumer grow memory
 	auto e = engine(); size_t off = 0; { QMutexLocker l( &mu_ ); if( enhDirty_ ) { enh_.Configure( enhWant_ ); enhDirty_ = false; } }
-	while( acc_.size() - off >= (size_t)kFrameSamples ) { int16_t *fr = acc_.data() + off; enh_.Process( fr ); if( ++levelTick_ % 2 == 0 ) emit level( media::RmsDb( fr, kFrameSamples ) ); if( e ) e->PushCaptured( fr ); off += kFrameSamples; }
+	while( acc_.size() - off >= (size_t)kFrameSamples ) { int16_t *fr = acc_.data() + off; dumpFrame( 2, fr ); enh_.Process( fr ); dumpFrame( 3, fr ); if( ++levelTick_ % 2 == 0 ) emit level( media::RmsDb( fr, kFrameSamples ) ); if( e ) e->PushCaptured( fr ); off += kFrameSamples; }
 	if( off ) acc_.erase( acc_.begin(), acc_.begin() + off );
 }
 void AudioWorker::closeSpeaker() { pumpT_->stop(); if( sink_ ) { sink_->stop(); delete sink_; sink_ = nullptr; out_ = nullptr; } pend_.clear(); fromVoice_.Reset(); }
@@ -55,7 +67,7 @@ void AudioWorker::openSpeaker() {
 }
 void AudioWorker::pump() {   // keep ~60 ms queued in the device; the device clock paces how often the engine is asked for a frame
 	if( !sink_ || !out_ ) return; auto e = engine(); const int target = bytesPerMs_ * 60; int queued = sink_->bufferSize() - sink_->bytesFree(); int guard = 0; int16_t fr[kFrameSamples];
-	while( queued < target && guard++ < 8 ) { if( e ) e->PullPlayback( fr ); else std::fill( fr, fr + kFrameSamples, int16_t( 0 ) ); enh_.FeedReference( fr ); std::vector<uint8_t> bytes; fromVoice_.Feed( fr, kFrameSamples, bytes ); if( bytes.empty() ) break;
+	while( queued < target && guard++ < 8 ) { if( e ) e->PullPlayback( fr ); else std::fill( fr, fr + kFrameSamples, int16_t( 0 ) ); enh_.FeedReference( fr ); dumpFrame( 1, fr ); std::vector<uint8_t> bytes; fromVoice_.Feed( fr, kFrameSamples, bytes ); if( bytes.empty() ) break;
 		if( bytes.size() > (size_t)sink_->bytesFree() ) break; out_->write( (const char *)bytes.data(), (qint64)bytes.size() ); queued += (int)bytes.size(); }
 }
 void AudioWorker::onInputsChanged() {

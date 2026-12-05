@@ -71,6 +71,6 @@ int main( int argc, char **argv ) {
 	w.selectRoom( "squad" ); backend.joinVoice( "squad" ); w.setChatPanelShown( true ); ok( Shot( &w, shots + "/3-call-screenshare-chat.png" ), "3-call-screenshare-chat" );
 	w.setChatPanelShown( false ); ok( Shot( &w, shots + "/4-call-screenshare.png" ), "4-call-screenshare" );
 	backend.leaveVoice(); mockPtr->setDemoShare( false ); backend.joinVoice( "squad" ); backend.setMuted( true ); ok( Shot( &w, shots + "/5-call-grid.png" ), "5-call-grid" ); backend.startShare( ShareRes::P1080, 60 ); ok( Shot( &w, shots + "/6-call-own-share.png" ), "6-call-own-share" ); backend.leaveVoice();
-	{ SettingsDialog d( backend.settings(), &w ); d.show(); ok( Shot( &d, shots + "/7-settings.png" ), "7-settings" ); }
+	{ SettingsDialog d( backend.settings(), &w ); d.show(); ok( Shot( &d, shots + "/7-settings.png" ), "7-settings" ); d.showCategory( "Voice and audio" ); ok( Shot( &d, shots + "/7b-settings-voice.png" ), "7b-settings-voice" ); d.showCategory( "Privacy" ); ok( Shot( &d, shots + "/7c-settings-privacy.png" ), "7c-settings-privacy" ); d.showCategory( "Screen share" ); ok( Shot( &d, shots + "/7d-settings-share.png" ), "7d-settings-share" ); d.showCategory( "Servers" ); ok( Shot( &d, shots + "/7e-settings-servers.png" ), "7e-settings-servers" ); }
 	return bad;
 }

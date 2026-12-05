@@ -6,9 +6,9 @@ namespace gl::social::media {
 namespace {
 // Steady-noise tracker: drops quickly to a quieter level, creeps up slowly, and does not creep while the block is clearly louder
 // than the floor (speech must not raise the floor).
-void TrackFloor( float &nf, float rms ) {
-	if ( rms < nf ) nf = 0.8f * nf + 0.2f * rms;
-	else if ( rms < nf * 6.f ) nf *= 1.0006f;
+void TrackFloor( float &nf, float rms, const EnhanceTuning &t ) {
+	if ( rms < nf ) nf = ( 1.f - t.floorFall ) * nf + t.floorFall * rms;
+	else if ( rms < nf * t.floorSpeech ) nf *= t.floorCreep;
 	nf = std::min( 0.05f, std::max( 3e-5f, nf ) );
 }
 float ToDb( float lin ) { return lin < 1e-6f ? -120.f : 20.f * std::log10( lin ); }
@@ -56,18 +56,18 @@ void AudioEnhancer::Process( int16_t *pcm ) {
 
 void AudioEnhancer::NoiseStage( float *x ) {
 	constexpr int B = 96;                    // 2 ms blocks: kFrame / B == 10
-	const float a = 0.98964f;                // one-pole high-pass, about 80 Hz at 48 kHz
+	const float a = tune_.nsHighpass;        // one-pole high-pass, about 80 Hz at 48 kHz by default
 	for ( int i = 0; i < kFrame; ++i ) { const float y = a * ( hpY_ + x[i] - hpX_ ); hpX_ = x[i]; hpY_ = y; x[i] = y; }
 	for ( int b = 0; b < kFrame; b += B ) {
 		float *p = x + b; double s = 0; for ( int i = 0; i < B; ++i ) s += (double)p[i] * p[i];
 		const float rms = std::sqrt( (float)( s / B ) );
-		TrackFloor( nf_, rms );
-		const float thr = nf_ * 2.5f;        // about +8 dB above the steady noise
+		TrackFloor( nf_, rms, tune_ );
+		const float thr = nf_ * tune_.nsThreshold;   // about +8 dB above the steady noise by default
 		float target = 1.f;
-		if ( rms >= thr ) hold_ = 50;        // 100 ms hang time so word endings are not chopped
+		if ( rms >= thr ) hold_ = tune_.nsHoldBlocks;   // hang time so word endings are not chopped
 		else if ( hold_ > 0 ) --hold_;
-		else target = std::max( 0.12f, rms / thr );   // 2:1 downward expander, never more than -18 dB
-		const float g0 = nsGain_; nsGain_ += ( target > nsGain_ ? 0.6f : 0.15f ) * ( target - nsGain_ );
+		else target = std::max( tune_.nsMinGain, rms / thr );   // 2:1 downward expander
+		const float g0 = nsGain_; nsGain_ += ( target > nsGain_ ? tune_.nsAttack : tune_.nsRelease ) * ( target - nsGain_ );
 		for ( int i = 0; i < B; ++i ) p[i] *= g0 + ( nsGain_ - g0 ) * (float)( i + 1 ) / (float)B;
 	}
 }
@@ -77,18 +77,18 @@ void AudioEnhancer::AgcStage( float *x ) {
 	for ( int b = 0; b < kFrame; b += B ) {
 		float *p = x + b; double s = 0; for ( int i = 0; i < B; ++i ) s += (double)p[i] * p[i];
 		const float rms = std::sqrt( (float)( s / B ) );
-		if ( !cfg_.noiseSuppression ) TrackFloor( agcNf_, rms );
+		if ( !cfg_.noiseSuppression ) TrackFloor( agcNf_, rms, tune_ );
 		const float floorUsed = cfg_.noiseSuppression ? nf_ : agcNf_;
-		const bool speech = rms > std::max( floorUsed * 3.f, 0.004f );
+		const bool speech = rms > std::max( floorUsed * 3.f, tune_.agcSpeechMin );
 		const float g0 = agcGain_;
 		if ( speech ) {
 			agcEnv_ += 0.3f * ( rms - agcEnv_ );
-			const float want = std::min( 4.f, std::max( 0.5f, 0.1f / std::max( agcEnv_, 1e-4f ) ) );   // target 0.1 = -20 dBFS
-			agcGain_ += ( want < agcGain_ ? 0.25f : 0.01f ) * ( want - agcGain_ );                       // down fast, up slowly
+			const float want = std::min( tune_.agcMaxGain, std::max( tune_.agcMinGain, tune_.agcTarget / std::max( agcEnv_, 1e-4f ) ) );
+			agcGain_ += ( want < agcGain_ ? tune_.agcDown : tune_.agcUp ) * ( want - agcGain_ );                       // down fast, up slowly
 		}
 		for ( int i = 0; i < B; ++i ) {
 			float v = p[i] * ( g0 + ( agcGain_ - g0 ) * (float)( i + 1 ) / (float)B ); const float m = std::fabs( v );
-			if ( m > 0.85f ) v = std::copysign( 0.85f + 0.1f * std::tanh( ( m - 0.85f ) / 0.1f ), v );
+			if ( m > tune_.limiterKnee ) v = std::copysign( tune_.limiterKnee + 0.1f * std::tanh( ( m - tune_.limiterKnee ) / 0.1f ), v );
 			p[i] = v;
 		}
 	}
@@ -121,8 +121,8 @@ void AudioEnhancer::EchoStage( float *x ) {
 
 	float refMax = 0.f; { const float *r = at( first ); const int n = (int)( eEnd - first + 1 ); for ( int i = 0; i < n; ++i ) refMax = std::max( refMax, std::fabs( r[i] ) ); }
 	float micMax = 0.f; for ( int k = 0; k < kDecFrame; ++k ) micMax = std::max( micMax, std::fabs( m16[k] ) );
-	const bool farActive = refMax > 0.003f;                 // about -50 dBFS peak: the other side is really talking
-	const bool doubleTalk = micMax > 0.5f * refMax;         // Geigel: the microphone is louder than an echo could be, so somebody here is talking
+	const bool farActive = refMax > tune_.aecFarActive;                 // about -50 dBFS peak: the other side is really talking
+	const bool doubleTalk = micMax > tune_.aecGeigel * refMax;         // Geigel: the microphone is louder than an echo could be, so somebody here is talking
 	const bool adapt = farActive && !doubleTalk;
 
 	float y16[kDecFrame], e16[kDecFrame]; double se = 0, sm = 0;
@@ -133,7 +133,7 @@ void AudioEnhancer::EchoStage( float *x ) {
 	// safety: a diverged or non-finite filter is thrown away rather than allowed to make the call worse
 	if ( !std::isfinite( se ) || ( farActive && se > 4.0 * sm + 1e-6 ) ) { std::fill( w_.begin(), w_.end(), 0.f ); aecBlocks_ = 0; yPrev_ = 0.f; EchoOut( x, nullptr ); return; }
 	if ( adapt ) {
-		const float mu = 0.25f, eps = 1.0f;
+		const float mu = tune_.aecStep, eps = 1.0f;
 		float E = Dot( at( eStart - ( kTaps - 1 ) ), at( eStart - ( kTaps - 1 ) ), kTaps );
 		for ( int k = 0; k < kDecFrame; ++k ) {
 			const int64_t n = eStart + k; const float *p = at( n - ( kTaps - 1 ) );
@@ -144,8 +144,8 @@ void AudioEnhancer::EchoStage( float *x ) {
 	}
 	EchoOut( x, y16 );
 	// mild residual suppression, only while the far end talks, nobody here does, and the filter is still removing less than 10 dB
-	const bool weak = sm > 1e-9 && sm / ( se + 1e-12 ) < 10.0;
-	const float target = ( farActive && !doubleTalk && weak ) ? 0.4f : 1.f;
+	const bool weak = sm > 1e-9 && sm / ( se + 1e-12 ) < std::pow( 10.0, tune_.aecWeakErleDb / 10.0 );
+	const float target = ( farActive && !doubleTalk && weak ) ? tune_.aecResidualGain : 1.f;
 	const float g0 = resGain_; resGain_ += 0.4f * ( target - resGain_ );
 	for ( int i = 0; i < kFrame; ++i ) x[i] *= g0 + ( resGain_ - g0 ) * (float)( i + 1 ) / (float)kFrame;
 }

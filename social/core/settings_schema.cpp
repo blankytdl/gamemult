@@ -32,6 +32,7 @@ const SettingDef kDefs[] = {
 	{ "cacheLimitMB",            "cache",   SType::Int,  2048, 100,    200000, true  },
 	{ "autoImages",              "chat",    SType::Bool, 1,    0,      1,      true  },
 	{ "notifications",           "chat",    SType::Bool, 0,    0,      1,      true  },   // desktop notifications, off by default
+	{ "notificationsDnd",        "chat",    SType::Bool, 1,    0,      1,      true  },   // stay quiet while Windows says "do not disturb" / a full-screen game is running
 	{ "bwTotalKBps",             "transfers", SType::Int, 0,  0,      1000000, true },   // shared by file transfers and (charged first) voice / screen share; 0 = unlimited
 	{ "bwPerFileKBps",           "transfers", SType::Int, 0,  0,      1000000, true },
 	{ "maxDownloads",            "transfers", SType::Int, 3,  1,      10,     true  },
