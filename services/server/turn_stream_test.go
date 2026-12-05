@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -157,14 +158,14 @@ func TestTURNAllocateOverTLSTunnel(t *testing.T) {
 	user := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + ":tls-integration"
 	pass := r.S.turn.password(user)
 	var tx [12]byte
-	copy(tx[:], []byte("tls-allocate1"))
+	copy(tx[:], []byte("tls-alloc-01"))
 	c.Write(frame(newStun(mAllocate, tx).add(aReqTransport, []byte{17, 0, 0, 0}).finish(nil)))
 	challenge, err := parseStun(readTunnelFrame(t, c))
 	if err != nil || challenge.typ != 0x0113 {
 		t.Fatalf("expected TURN 401 challenge over TLS, got %+v err=%v", challenge, err)
 	}
 	var tx2 [12]byte
-	copy(tx2[:], []byte("tls-allocate2"))
+	copy(tx2[:], []byte("tls-alloc-02"))
 	req := newStun(mAllocate, tx2).
 		add(aReqTransport, []byte{17, 0, 0, 0}).
 		add(aUsername, []byte(user)).
