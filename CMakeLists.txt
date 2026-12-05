@@ -153,10 +153,17 @@ endif()
 
 if(GL_WITH_GNS)
   set(GNS_ROOT "" CACHE PATH "Patched GNS install prefix (static)")
-  # Use Protobuf's config package, not CMake's FindProtobuf module. The config
-  # package exports the exact static library variant selected by the toolchain
-  # (vcpkg x64/x86 static or the MinGW dependency prefix).
-  find_package(protobuf CONFIG REQUIRED)
+  # vcpkg and the MinGW cross-build provide a config package with the selected
+  # static library. Ubuntu's libprotobuf-dev only provides FindProtobuf, so keep
+  # module mode on Linux and create the lowercase target GNS exports when needed.
+  if(WIN32)
+    find_package(protobuf CONFIG REQUIRED)
+  else()
+    find_package(Protobuf REQUIRED)
+    if(NOT TARGET protobuf::libprotobuf AND TARGET Protobuf::libprotobuf)
+      add_library(protobuf::libprotobuf ALIAS Protobuf::libprotobuf)
+    endif()
+  endif()
   find_package(GameNetworkingSockets CONFIG REQUIRED)
   set(GL_NET ${T}/transport.cpp ${T}/tunnel.cpp ${T}/identity.cpp ${T}/http.cpp ${T}/json.cpp)
   add_executable(gl_peer transport/tests/gl_peer.cpp ${GL_NET})
