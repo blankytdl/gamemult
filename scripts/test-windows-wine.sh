@@ -13,7 +13,7 @@ kill_wine() { env -i WINEPREFIX="$WINEPREFIX" "$SERVER" -k 2>/dev/null; env -i W
 rm -f /tmp/.X96-lock /tmp/.X11-unix/X96; (Xvfb :96 -screen 0 1280x900x24 >/dev/null 2>&1 </dev/null &); sleep 2
 fail=0
 echo "== C++ unit tests (Windows builds under Wine)"
-for t in invite_test identity_test vlan_test firewall_test update_test games_test compat_test lan_test; do
+for t in invite_test identity_test vlan_test firewall_test update_test games_test hosting_test builtin_host_test compat_test lan_test; do
   args=""; case $t in update_test) args=pkg/update/testdata/vectors.json;; lan_test) args=pkg/lan/testdata/vectors.json;; invite_test) args=pkg/invite/testdata/vectors.json;; esac
   out=$(timeout 120 env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 "$WINE" "$b/$t.exe" $args 2>&1 </dev/null | tr -d '\r' | grep -E "checks|FAIL" | tail -3); echo "$t: $out"; echo "$out" | grep -q " 0 failed" || fail=1
 done
