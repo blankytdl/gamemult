@@ -44,11 +44,12 @@
  		}
 --- a/cmake/GameNetworkingSocketsConfig.cmake.in
 +++ b/cmake/GameNetworkingSocketsConfig.cmake.in
-@@ -3,7 +3,7 @@
+@@ -3,7 +3,9 @@
  include(CMakeFindDependencyMacro)
  
  find_dependency(Threads)
--find_dependency(Protobuf)
-+find_dependency(protobuf CONFIG REQUIRED)
++if(NOT TARGET protobuf::libprotobuf)
++    find_dependency(Protobuf)
++endif()
  
  if(@USE_CRYPTO@ STREQUAL "OpenSSL")
