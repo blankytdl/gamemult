@@ -44,7 +44,7 @@
  		}
 --- a/cmake/GameNetworkingSocketsConfig.cmake.in
 +++ b/cmake/GameNetworkingSocketsConfig.cmake.in
-@@ -3,7 +3,9 @@
+@@ -3,6 +3,8 @@
  include(CMakeFindDependencyMacro)
  
  find_dependency(Threads)
