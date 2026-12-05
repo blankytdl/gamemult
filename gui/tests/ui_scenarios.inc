@@ -217,7 +217,11 @@ static void Scenarios() {
 }
 static LONG WINAPI CrashFilter( EXCEPTION_POINTERS *ep ) {   // prints where a crash happened (test build only)
 	fprintf( stderr, "CRASH code=%08lx at %p, access=%p\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress, ep->ExceptionRecord->NumberParameters > 1 ? (void *)ep->ExceptionRecord->ExceptionInformation[1] : nullptr );
+	#if defined(_WIN64)
 	fprintf( stderr, "  rip=%p rcx=%p rdx=%p rax=%p\n", (void *)ep->ContextRecord->Rip, (void *)ep->ContextRecord->Rcx, (void *)ep->ContextRecord->Rdx, (void *)ep->ContextRecord->Rax );
+	#else
+	fprintf( stderr, "  eip=%p ecx=%p edx=%p eax=%p\n", (void *)ep->ContextRecord->Eip, (void *)ep->ContextRecord->Ecx, (void *)ep->ContextRecord->Edx, (void *)ep->ContextRecord->Eax );
+	#endif
 	void *fr[32]; USHORT n = CaptureStackBackTrace( 0, 32, fr, nullptr ); for ( USHORT i = 0; i < n; i++ ) fprintf( stderr, "  frame %u: %p\n", i, fr[i] ); fflush( stderr ); TerminateProcess( GetCurrentProcess(), 99 ); return EXCEPTION_EXECUTE_HANDLER;
 }
 static void StartScenarios() {

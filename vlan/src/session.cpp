@@ -1,5 +1,6 @@
 #include <gl/session.h>
 #include <chrono>
+#include <algorithm>
 #include <cstring>
 
 namespace gl::vlan {
