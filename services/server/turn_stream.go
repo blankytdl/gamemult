@@ -32,7 +32,11 @@ func (c *tcpClient) write(b []byte) {
 		return
 	}
 	if os.Getenv("GL_SVC_DEBUG") != "" {
-		log.Printf("[turn-tls] tx peer=%s bytes=%d type=%04x head=%x", c.c.RemoteAddr(), len(b), binary.BigEndian.Uint16(b[:2]), b[:min(len(b), 24)])
+		var typ uint16
+		if len(b) >= 2 { typ = binary.BigEndian.Uint16(b[:2]) }
+		head := len(b)
+		if head > 24 { head = 24 }
+		log.Printf("[turn-tls] tx peer=%s bytes=%d type=%04x head=%x", c.c.RemoteAddr(), len(b), typ, b[:head])
 	}
 	buf := make([]byte, 2+len(b))
 	binary.BigEndian.PutUint16(buf, uint16(len(b)))

@@ -127,3 +127,58 @@ func TestTURNOverTLSTunnel(t *testing.T) {
 		}
 	})
 }
+
+func readTunnelFrame(t *testing.T, c *tls.Conn) []byte {
+	t.Helper()
+	hdr := make([]byte, 2)
+	if _, err := io.ReadFull(c, hdr); err != nil {
+		t.Fatalf("read tunnel frame header: %v", err)
+	}
+	n := int(binary.BigEndian.Uint16(hdr))
+	if n == 0 || n > maxFrame {
+		t.Fatalf("invalid tunnel frame size: %d", n)
+	}
+	b := make([]byte, n)
+	if _, err := io.ReadFull(c, b); err != nil {
+		t.Fatalf("read tunnel frame body: %v", err)
+	}
+	return b
+}
+
+func TestTURNAllocateOverTLSTunnel(t *testing.T) {
+	r := startTunnelServer(t)
+	c, err := dialTunnel(t, r, r.S.ca.pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(4 * time.Second))
+
+	user := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + ":tls-integration"
+	pass := r.S.turn.password(user)
+	var tx [12]byte
+	copy(tx[:], []byte("tls-allocate1"))
+	c.Write(frame(newStun(mAllocate, tx).add(aReqTransport, []byte{17, 0, 0, 0}).finish(nil)))
+	challenge, err := parseStun(readTunnelFrame(t, c))
+	if err != nil || challenge.typ != 0x0113 {
+		t.Fatalf("expected TURN 401 challenge over TLS, got %+v err=%v", challenge, err)
+	}
+	var tx2 [12]byte
+	copy(tx2[:], []byte("tls-allocate2"))
+	req := newStun(mAllocate, tx2).
+		add(aReqTransport, []byte{17, 0, 0, 0}).
+		add(aUsername, []byte(user)).
+		add(aRealm, []byte(turnRealm)).
+		add(aNonce, challenge.attrs[aNonce])
+	c.Write(frame(req.finish(turnKey(user, turnRealm, pass))))
+	allocated, err := parseStun(readTunnelFrame(t, c))
+	if err != nil || allocated.typ != 0x0103 {
+		t.Fatalf("expected successful TURN Allocate over TLS, got %+v err=%v", allocated, err)
+	}
+	if allocated.attrs[aXorRelayed] == nil || allocated.attrs[aLifetime] == nil {
+		t.Fatalf("Allocate response missing relay address or lifetime: %+v", allocated.attrs)
+	}
+	if _, tcp := r.TURNPackets(); tcp != 2 {
+		t.Fatalf("TLS packets counted: got %d want 2", tcp)
+	}
+}

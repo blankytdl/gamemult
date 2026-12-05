@@ -1,8 +1,6 @@
 package server
 
 import (
-	"log"
-	"os"
 	"crypto/hmac"
 	"crypto/md5"
 	"crypto/rand"
@@ -14,8 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/crc32"
+	"log"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,6 +295,8 @@ func (t *TURN) send(to *net.UDPAddr, b []byte) {
 		t.tcpMu.Unlock()
 		if c != nil {
 			c.write(b)
+		} else if os.Getenv("GL_SVC_DEBUG") != "" {
+			log.Printf("[turn-tls] no stream client for to=%s", to)
 		}
 		return
 	}
