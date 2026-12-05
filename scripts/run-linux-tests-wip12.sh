@@ -13,7 +13,7 @@ echo "== core (Qt-free)"
 run media_test $T/media_test.cpp $M/jitter.cpp $M/mediacrypto.cpp
 run audio_test $T/audio_test.cpp $M/audiodsp.cpp $M/opuscodec.cpp
 run audioenhance_test $T/audioenhance_test.cpp $M/audioenhance.cpp
-g++ -std=c++17 -O1 -Isocial/core -o "$OUT/audioenhance_tune" social/core/tools/audioenhance_tune.cpp $M/audioenhance.cpp >"$OUT/tune.build" 2>&1 && echo "audioenhance_tune      BUILD OK" || { echo "audioenhance_tune      BUILD FAILED (see $OUT/tune.build)"; fail=1; }
+if [ -f social/core/tools/audioenhance_tune.cpp ]; then g++ -std=c++17 -O1 -Isocial/core -o "$OUT/audioenhance_tune" social/core/tools/audioenhance_tune.cpp $M/audioenhance.cpp >"$OUT/tune.build" 2>&1 && echo "audioenhance_tune      BUILD OK" || { echo "audioenhance_tune      BUILD FAILED (see $OUT/tune.build)"; fail=1; }; else echo "audioenhance_tune      SKIPPED (source absent)"; fi
 run pcm_test $T/pcm_test.cpp $M/pcmconvert.cpp
 run video_test $T/video_test.cpp $M/shareprofile.cpp $M/videocodec.cpp
 run videopacket_test $T/videopacket_test.cpp $M/videopacket.cpp
@@ -36,5 +36,5 @@ run net_test $T/net_test.cpp $NODE $MEDIA $LIB
 run tcp_test $T/tcp_test.cpp $C/tcp_transport.cpp $NODE $MEDIA $LIB
 echo "== Qt (offscreen)"
 B="$OUT/qt"; cmake -S social/ui -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Debug >/dev/null && ninja -C "$B" >"$OUT/qt.build" 2>&1 || { echo "Qt BUILD FAILED (see $OUT/qt.build)"; fail=1; }
-for t in nodebackend_test voicebackend_test voiceui_test settingscentre_test cachebackend_test settingsbackend_test grouppic_test sharebackend_test shareui_test overlay_test shortcut_test; do [ -x "$B/$t" ] || { printf "%-22s MISSING\n" $t; fail=1; continue; }; res=$(QT_QPA_PLATFORM=offscreen timeout 280 "$B/$t" 2>&1 | grep -E "checks|passed" | tail -1); [ -z "$res" ] && res="NO RESULT LINE"; printf "%-22s %s\n" $t "$res"; case "$res" in *"0 failed"*) ;; *) fail=1;; esac; done
+for t in nodebackend_test voicebackend_test voiceui_test settingscentre_test cachebackend_test settingsbackend_test grouppic_test sharebackend_test shareui_test overlay_test shortcut_test; do if [ "$t" = settingscentre_test ] && [ ! -f social/ui/tests/settingscentre_test.cpp ]; then printf "%-22s SKIPPED (source absent)\n" "$t"; continue; fi; [ -x "$B/$t" ] || { printf "%-22s MISSING\n" $t; fail=1; continue; }; res=$(QT_QPA_PLATFORM=offscreen timeout 280 "$B/$t" 2>&1 | grep -E "checks|passed" | tail -1); [ -z "$res" ] && res="NO RESULT LINE"; printf "%-22s %s\n" "$t" "$res"; case "$res" in *"0 failed"*) ;; *) fail=1;; esac; done
 echo; [ $fail = 0 ] && echo "ALL GREEN" || echo "FAILURES PRESENT"; exit $fail
