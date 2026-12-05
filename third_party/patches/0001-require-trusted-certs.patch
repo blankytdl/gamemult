@@ -30,7 +30,7 @@
 
 --- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
 +++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
-@@ -1254,7 +1254,9 @@
+@@ -1254,7 +1254,10 @@
  	for ( const netadr_t &srv : m_vecTURNServers )
  	{
 -		if ( ClassifyIP( srv ) & k_nIPClassify_LAN )
