@@ -48,6 +48,7 @@
  include(CMakeFindDependencyMacro)
  
  find_dependency(Threads)
+-find_dependency(Protobuf)
 +if(NOT TARGET protobuf::libprotobuf)
 +    find_dependency(Protobuf)
 +endif()
