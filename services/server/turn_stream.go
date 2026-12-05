@@ -3,7 +3,9 @@ package server
 import (
 	"encoding/binary"
 	"io"
+	"log"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -29,6 +31,9 @@ func (c *tcpClient) write(b []byte) {
 	if len(b) == 0 || len(b) > maxFrame {
 		return
 	}
+	if os.Getenv("GL_SVC_DEBUG") != "" {
+		log.Printf("[turn-tls] tx peer=%s bytes=%d type=%04x head=%x", c.c.RemoteAddr(), len(b), binary.BigEndian.Uint16(b[:2]), b[:min(len(b), 24)])
+	}
 	buf := make([]byte, 2+len(b))
 	binary.BigEndian.PutUint16(buf, uint16(len(b)))
 	copy(buf[2:], b)
@@ -36,6 +41,7 @@ func (c *tcpClient) write(b []byte) {
 	defer c.wmu.Unlock()
 	c.c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if _, err := c.c.Write(buf); err != nil {
+		if os.Getenv("GL_SVC_DEBUG") != "" { log.Printf("[turn-tls] tx error peer=%s: %v", c.c.RemoteAddr(), err) }
 		c.c.Close() // a stuck or dead client must not hold up the relay loop
 	}
 }
@@ -117,6 +123,11 @@ func (t *TURN) serveConn(c net.Conn) {
 		if n > 0 {
 			if _, err := io.ReadFull(c, buf[:n]); err != nil {
 				return
+			}
+			if os.Getenv("GL_SVC_DEBUG") != "" {
+				var typ uint16
+				if n >= 2 { typ = binary.BigEndian.Uint16(buf[:2]) }
+				log.Printf("[turn-tls] rx peer=%s bytes=%d type=%04x head=%x", key, n, typ, buf[:min(n, 24)])
 			}
 			t.tcpIn.Add(1)
 			t.dispatch(ua, append([]byte(nil), buf[:n]...))
