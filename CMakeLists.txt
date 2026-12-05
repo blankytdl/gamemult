@@ -128,7 +128,7 @@ gl_link(social_core_test)
 add_test(NAME social_core COMMAND social_core_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # The peer-to-peer Node (handshake, rooms, messages, files) on an in-memory network, and over real loopback TCP.
-set(GL_SOCIAL_NODE_SRC social/core/service_link.cpp social/core/node.cpp social/core/node_msg.cpp social/core/node_files.cpp social/core/transfer_queue.cpp social/core/manifest.cpp social/core/blobstore.cpp social/core/transfer.cpp social/core/proto.cpp social/core/chatstore.cpp ${T}/json.cpp ${T}/identity.cpp)
+set(GL_SOCIAL_NODE_SRC social/core/service_link.cpp social/core/node.cpp social/core/node_msg.cpp social/core/node_files.cpp social/core/node_cache.cpp social/core/node_call.cpp social/core/node_roompic.cpp social/core/transfer_queue.cpp social/core/manifest.cpp social/core/blobstore.cpp social/core/transfer.cpp social/core/proto.cpp social/core/chatstore.cpp ${T}/json.cpp ${T}/identity.cpp)
 add_executable(social_net_test social/core/tests/net_test.cpp ${GL_SOCIAL_NODE_SRC})
 gl_link(social_net_test)
 add_test(NAME social_net COMMAND social_net_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
