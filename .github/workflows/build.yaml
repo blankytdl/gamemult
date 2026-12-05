@@ -109,10 +109,29 @@ jobs:
           ctest --test-dir build --output-on-failure
           (cd services/server && go vet ./... && go test -count=1 ./cmd/... ./... 2>&1 | tail -40)
 
-      - name: Our binaries must not need more than AVX1 (i5-3470 class CPUs)
+      - name: Our code must not need more than AVX1 (i5-3470 class CPUs)
         shell: bash
         run: |
-          for f in gamelink gamelink-svc gl_ctl gamelink-overlay; do scripts/check-cpu-features.sh build/$f.exe --strict; done
+          # MSVC strips per-function COFF symbols from final EXEs. The static OpenSSL
+          # assembly is then folded into one anonymous .text section, so the binary
+          # scanner cannot distinguish its CPUID-dispatched AVX2/AVX-512 routines
+          # from our own code. Check the original object files instead: they retain
+          # function names, and OpenSSL's runtime-dispatched archive is not included.
+          check_obj_dir() {
+            local dir="$1"
+            [ -d "$dir" ] || { echo "missing object directory: $dir" >&2; exit 1; }
+            local count=0 obj
+            while IFS= read -r -d '' obj; do
+              scripts/check-cpu-features.sh "$obj" --strict
+              count=$((count + 1))
+            done < <(find "$dir" -type f -name '*.obj' -print0)
+            [ "$count" -gt 0 ] || { echo "no object files found in $dir" >&2; exit 1; }
+            echo "Checked $count object files in $dir"
+          }
+          for t in gamelink gamelink-svc gl_ctl gamelink-overlay; do
+            check_obj_dir "build/CMakeFiles/$t.dir"
+          done
+          check_obj_dir "gns-build/src/CMakeFiles/GameNetworkingSockets_s.dir"
 
       # ---------------------------------------------------------------- the chat (Qt 6): voice, screen sharing, Chat tab
       - name: "Chat dependency: Qt 6 with Multimedia"
