@@ -10,11 +10,19 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-typedef SOCKET sock_t; static void closesock( sock_t s ) { closesocket( s ); }
+typedef SOCKET sock_t; static void closesock( sock_t s ) { if ( s != INVALID_SOCKET ) closesocket( s ); }
+// The production UPnP client initializes Winsock, but these fake sockets are
+// constructed before an Upnp instance exists in both hosting test binaries.
+// Initialize it here so socket() is never called before WSAStartup().
+static bool EnsureWinsock() {
+	static const bool ready = [] { WSADATA data{}; return WSAStartup( MAKEWORD( 2, 2 ), &data ) == 0; }();
+	return ready;
+}
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -27,6 +35,9 @@ typedef int sock_t; static void closesock( sock_t s ) { close( s ); }
 using namespace gl::svc;
 // ---------- tiny socket helpers ----------
 static sock_t BindLoopback( int type, int &port ) {
+#ifdef _WIN32
+	if ( !EnsureWinsock() ) return INVALID_SOCKET;
+#endif
 	sock_t s = socket( AF_INET, type, 0 ); if ( s == INVALID_SOCKET ) return s;
 	int one = 1; setsockopt( s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof( one ) );
 	sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl( 0x7F000001 ); a.sin_port = 0;
@@ -71,9 +82,14 @@ class FakeRouter {
 public:
 	explicit FakeRouter( RouterCfg c ) : cfg_( c ) {
 		udp_ = BindLoopback( SOCK_DGRAM, udpPort_ ); tcp_ = BindLoopback( SOCK_STREAM, tcpPort_ );
+		if ( udp_ == INVALID_SOCKET || tcp_ == INVALID_SOCKET ) {
+			closesock( udp_ ); closesock( tcp_ );
+			udp_ = tcp_ = INVALID_SOCKET;
+			throw std::runtime_error( "FakeRouter: could not bind loopback sockets" );
+		}
 		th_ = std::thread( [this] { Loop(); } );
 	}
-	~FakeRouter() { stop_ = true; th_.join(); closesock( udp_ ); closesock( tcp_ ); }
+	~FakeRouter() { stop_ = true; if ( th_.joinable() ) th_.join(); closesock( udp_ ); closesock( tcp_ ); }
 	std::string Ssdp() const { return "127.0.0.1:" + std::to_string( udpPort_ ); }
 	int TcpPort() const { return tcpPort_; }
 	std::map<std::string, int> Maps() { std::lock_guard<std::mutex> g( mu_ ); return maps_; }
@@ -135,8 +151,8 @@ static UpnpOptions Opt( const FakeRouter &r, int ms = 1500 ) { UpnpOptions o; o.
 // ---------- fake /v1/ping server (stands in for gamelink-server) ----------
 class PingServer {
 public:
-	explicit PingServer( int port = 0 ) { s_ = BindLoopback( SOCK_STREAM, port_ ); (void)port; th_ = std::thread( [this] { while ( !stop_ ) { if ( !Readable( s_, 50 ) ) continue; sock_t c = accept( s_, nullptr, nullptr ); if ( c == INVALID_SOCKET ) continue; ReadRequest( c ); Send( c, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong" ); closesock( c ); } } ); }
-	~PingServer() { stop_ = true; th_.join(); closesock( s_ ); }
+	explicit PingServer( int port = 0 ) { s_ = BindLoopback( SOCK_STREAM, port_ ); (void)port; if ( s_ == INVALID_SOCKET ) throw std::runtime_error( "PingServer: could not bind loopback socket" ); th_ = std::thread( [this] { while ( !stop_ ) { if ( !Readable( s_, 50 ) ) continue; sock_t c = accept( s_, nullptr, nullptr ); if ( c == INVALID_SOCKET ) continue; ReadRequest( c ); Send( c, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong" ); closesock( c ); } } ); }
+	~PingServer() { stop_ = true; if ( th_.joinable() ) th_.join(); closesock( s_ ); }
 	int Port() const { return port_; }
 private:
 	sock_t s_; int port_ = 0; std::thread th_; std::atomic<bool> stop_{ false };
