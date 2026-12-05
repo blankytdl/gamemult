@@ -51,3 +51,4 @@
 -find_dependency(Protobuf)
 +find_dependency(protobuf CONFIG REQUIRED)
  
+ if(@USE_CRYPTO@ STREQUAL "OpenSSL")
