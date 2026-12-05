@@ -153,6 +153,14 @@ endif()
 
 if(GL_WITH_GNS)
   set(GNS_ROOT "" CACHE PATH "Patched GNS install prefix (static)")
+  # The installed GNS target exports its static protobuf dependency as
+  # protobuf::libprotobuf. FindProtobuf creates Protobuf::libprotobuf on
+  # some platforms; provide the lowercase alias before importing GNS so the
+  # dependency is preserved on the final executable link line.
+  find_package(Protobuf REQUIRED)
+  if(NOT TARGET protobuf::libprotobuf AND TARGET Protobuf::libprotobuf)
+    add_library(protobuf::libprotobuf ALIAS Protobuf::libprotobuf)
+  endif()
   find_package(GameNetworkingSockets CONFIG REQUIRED)
   set(GL_NET ${T}/transport.cpp ${T}/tunnel.cpp ${T}/identity.cpp ${T}/http.cpp ${T}/json.cpp)
   add_executable(gl_peer transport/tests/gl_peer.cpp ${GL_NET})
