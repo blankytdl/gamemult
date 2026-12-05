@@ -82,6 +82,7 @@ jobs:
       - name: Package (portable zip + installer + checksums)
         run: |
           scripts/fetch-gbe.sh
+          scripts/build-server-windows.sh build-mingw
           scripts/package-windows.sh "$VER" build-mingw
       - uses: actions/upload-artifact@v4
         with:
@@ -132,6 +133,8 @@ jobs:
       TRIPLET: x64-windows-static
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
       - uses: ilammy/msvc-dev-cmd@v1
         with: { arch: x64 }
       - name: Dependencies (static OpenSSL + protobuf via vcpkg)
@@ -204,6 +207,7 @@ jobs:
         run: |
           choco install nsis -y --no-progress >/dev/null || true
           export PATH="$PATH:/c/Program Files/7-Zip:/c/Program Files (x86)/NSIS"
+          scripts/build-server-windows.sh build
           scripts/package-windows.sh "$VER" build
       - uses: actions/upload-artifact@v4
         with:
