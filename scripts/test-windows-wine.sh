@@ -20,5 +20,5 @@ done
 echo "== native window scenarios (fake service)"
 GUI_CFG=/tmp/gl-gui-test.json; rm -f /tmp/gl-fake-chat.log; echo '{"servers":["relay.example.ir:8443"],"name":"Alice","tcpRelay":"auto","autoPlay":false}' > "$GUI_CFG"; kill_wine
 (wine "$b/gl_fake_service.exe" >/dev/null 2>&1 </dev/null &); sleep 4
-out=$(winet 150 "$b/gamelink_uitest.exe" 2>&1 </dev/null | tr -d '\r'); echo "$out" | grep -E "FAIL|checks|CRASH"; echo "$out" | grep -q " 0 failed" || fail=1
+out=$(winet 150 "$b/gamelink_uitest.exe" 2>&1 </dev/null | tr -d '\r'); ui_rc=$?; if [ "$ui_rc" -eq 0 ] && echo "$out" | grep -q " 0 failed"; then echo "$out" | grep -E "FAIL|checks|CRASH"; else echo "gamelink_uitest.exe failed (exit=$ui_rc); full output follows:"; printf "%s\n" "$out"; fail=1; fi
 kill_wine; pkill -x Xvfb; exit $fail
