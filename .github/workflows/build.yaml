@@ -137,6 +137,11 @@ jobs:
         with: { go-version: '1.22' }
       - uses: ilammy/msvc-dev-cmd@v1
         with: { arch: x64 }
+      - name: Pin vcpkg root for all dependency steps
+        shell: bash
+        run: |
+          echo "VCPKG_ROOT=C:/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_INSTALLATION_ROOT=C:/vcpkg" >> "$GITHUB_ENV"
       - name: Dependencies (static OpenSSL + protobuf via vcpkg)
         shell: bash
         run: vcpkg install openssl protobuf --triplet $TRIPLET
@@ -154,7 +159,7 @@ jobs:
         run: |
           TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake -G Ninja -S gns -B gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/gns-install" \
-            -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_MANIFEST_MODE=OFF -DVCPKG_TARGET_TRIPLET=$TRIPLET -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
             -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL \
             -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON \
             -DCMAKE_CXX_FLAGS="/arch:AVX /DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS /EHsc"
@@ -175,7 +180,7 @@ jobs:
           TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           VER="${GITHUB_REF_NAME#v}"; case "$GITHUB_REF" in refs/tags/v*) ;; *) VER="0.0.0-dev";; esac
           echo "VER=$VER" >> "$GITHUB_ENV"
-          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DGL_VERSION="$VER" \
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_MANIFEST_MODE=OFF -DVCPKG_TARGET_TRIPLET=$TRIPLET -DGL_VERSION="$VER" \
             -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON
           cmake --build build
           ctest --test-dir build --output-on-failure
@@ -226,6 +231,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
         with: { arch: x86 }
+      - name: Pin vcpkg root for all dependency steps
+        shell: bash
+        run: |
+          echo "VCPKG_ROOT=C:/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_INSTALLATION_ROOT=C:/vcpkg" >> "$GITHUB_ENV"
       - name: Dependencies
         shell: bash
         run: vcpkg install openssl protobuf --triplet $TRIPLET
@@ -239,7 +249,7 @@ jobs:
           git -C gns apply ../third_party/patches/0001-require-trusted-certs.patch
           TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake -G Ninja -S gns -B gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/gns-install" \
-            -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_MANIFEST_MODE=OFF -DVCPKG_TARGET_TRIPLET=$TRIPLET -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
             -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL \
             -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON \
             -DCMAKE_CXX_FLAGS="/arch:AVX /DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS /EHsc"
@@ -248,7 +258,7 @@ jobs:
         shell: bash
         run: |
           TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET \
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_MANIFEST_MODE=OFF -DVCPKG_TARGET_TRIPLET=$TRIPLET \
             -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON
           cmake --build build && ctest --test-dir build --output-on-failure
 
