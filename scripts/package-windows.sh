@@ -7,6 +7,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ver="${1:?version}"; b="${2:-build}"; stage="dist/GameLink-$ver"
+# Prefer LLVM's PE-aware objdump on the MSVC runner; the MinGW-prefixed tool is not installed there.
+PE_OBJDUMP="${OBJDUMP:-}"
+if [ -z "$PE_OBJDUMP" ]; then
+  for candidate in llvm-objdump "/c/Program Files/LLVM/bin/llvm-objdump.exe" objdump; do
+    if command -v "$candidate" >/dev/null 2>&1; then PE_OBJDUMP="$(command -v "$candidate")"; break; fi
+    if [ -x "$candidate" ]; then PE_OBJDUMP="$candidate"; break; fi
+  done
+fi
+[ -n "$PE_OBJDUMP" ] || { echo "ERROR: no PE-capable objdump found for package checks" >&2; exit 2; }
 for f in gamelink-svc.exe gl_ctl.exe gamelink-overlay.exe gamelink.exe gamelink-server.exe; do [ -f "$b/$f" ] || { echo "missing $b/$f" >&2; exit 1; }; done
 [ -f profiles/games.json ] || { echo "missing profiles/games.json" >&2; exit 1; }
 for f in "$b/wintun/amd64/wintun.dll" compat/gbe/x64/steam_api64.dll compat/gbe/x86/steam_api.dll; do [ -f "$f" ] || echo "WARNING: $f is missing; the package will not be complete (see scripts/fetch-wintun.sh, scripts/fetch-gbe.sh)" >&2; done
@@ -19,11 +28,11 @@ if [ -f "$b/chat/gamelink-chat.exe" ]; then
   # a chat that starts but cannot do voice / has no Qt platform plugin is worse than no chat: refuse to package an incomplete folder
   miss=0; for f in gamelink-chat.exe Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll Qt6Network.dll Qt6Multimedia.dll platforms/qwindows.dll; do [ -f "$stage/chat/$f" ] || { echo "ERROR: chat package is missing $f"; miss=1; }; done
   ls "$stage"/chat/multimedia/*.dll >/dev/null 2>&1 || { echo "ERROR: chat package has no Qt Multimedia backend plugin (chat/multimedia/*.dll)"; miss=1; }
-  if x86_64-w64-mingw32-objdump -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: .*opus"; then ls "$stage"/chat/*opus*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs an Opus DLL that is not packaged"; miss=1; }; fi
-  if x86_64-w64-mingw32-objdump -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: .*vpx"; then ls "$stage"/chat/*vpx*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs a libvpx DLL that is not packaged"; miss=1; }; fi   # a static libvpx needs no DLL
-  if x86_64-w64-mingw32-objdump -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: libcrypto"; then ls "$stage"/chat/libcrypto*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs libcrypto but it is not packaged"; miss=1; }; fi
+  if "$PE_OBJDUMP" -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: .*opus"; then ls "$stage"/chat/*opus*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs an Opus DLL that is not packaged"; miss=1; }; fi
+  if "$PE_OBJDUMP" -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: .*vpx"; then ls "$stage"/chat/*vpx*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs a libvpx DLL that is not packaged"; miss=1; }; fi   # a static libvpx needs no DLL
+  if "$PE_OBJDUMP" -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: libcrypto"; then ls "$stage"/chat/libcrypto*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs libcrypto but it is not packaged"; miss=1; }; fi
   [ $miss = 0 ] || exit 1
-  for f in "$stage"/chat/*.exe "$stage"/chat/*opus*.dll "$stage"/chat/*vpx*.dll "$stage"/chat/libcrypto*.dll; do [ -f "$f" ] && OBJDUMP=x86_64-w64-mingw32-objdump scripts/check-cpu-features.sh "$f" --strict; done   # AVX1 only, for our binaries and the bundled codecs
+  for f in "$stage"/chat/*.exe "$stage"/chat/*opus*.dll "$stage"/chat/*vpx*.dll "$stage"/chat/libcrypto*.dll; do [ -f "$f" ] && OBJDUMP="$PE_OBJDUMP" scripts/check-cpu-features.sh "$f" --strict; done   # AVX1 only, for our binaries and the bundled codecs
 else
   [ "${GL_REQUIRE_CHAT:-0}" = 1 ] && { echo "ERROR: $b/chat/gamelink-chat.exe is missing (scripts/build-chat-windows.cmd) and GL_REQUIRE_CHAT=1"; exit 1; }
   echo "WARNING: $b/chat/gamelink-chat.exe is missing (scripts/build-chat-windows.cmd); the installer will be built WITHOUT chat"
