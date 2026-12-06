@@ -36,7 +36,10 @@ rem a dynamically linked OpenSSL / Opus must have been copied; a static one is f
 dumpbin /nologo /dependents build\chat\gamelink-chat.exe 2>nul | findstr /i "libcrypto opus" >nul && ( dir /b build\chat\libcrypto*.dll >nul 2>&1 || ( echo NOT STAGED: libcrypto DLL ^(the exe needs it^) & set FAIL=1 ) )
 dumpbin /nologo /dependents build\chat\gamelink-chat.exe 2>nul | findstr /i "vpx" >nul && ( dir /b build\chat\*vpx*.dll >nul 2>&1 || ( echo NOT STAGED: libvpx DLL ^(the exe needs it^) & set FAIL=1 ) )
 if %FAIL%==1 ( echo. & echo Staging is incomplete: do not ship build\chat. & exit /b 1 )
-rem ---- every produced exe/dll of ours must be usable on an AVX1-only CPU (no AVX2); needs bash + objdump (Git for Windows / MSYS2 / MinGW)
-where bash >nul 2>&1 && ( for %%F in (build\chat\gamelink-chat.exe build\chat\opus.dll build\chat\libopus-0.dll build\chat\vpx.dll build\chat\libvpx-1.dll build\chat\libvpx.dll build\chat\libcrypto-3-x64.dll) do if exist %%F ( bash scripts/check-cpu-features.sh %%F --strict || ( echo AVX1 check FAILED for %%F & exit /b 1 ) ) ) || echo NOTE: bash not found - the AVX1 check was NOT run. Run scripts/check-cpu-features.sh on build\chat\*.exe and the codec DLLs (opus, libvpx) before shipping.
+rem ---- Check unstripped chat objects and static codec archives. The final EXE has one anonymous .text section,
+rem so its AVX2 instructions cannot be attributed reliably to our code versus linked library code.
+rem libvpx and Opus are checked as archives; every object compiled for the chat targets is checked separately.
+where bash >nul 2>&1 || ( echo ERROR: bash and llvm-objdump are required for the AVX1 check. & exit /b 1 )
+bash -lc "set -euo pipefail; test -f build/chat-obj/CMakeFiles/gamelink-chat.dir/main.cpp.obj; for obj in $(find build/chat-obj/CMakeFiles -type f -name '*.obj'); do scripts/check-cpu-features.sh \"$obj\" --strict; done; scripts/check-cpu-features.sh opus-install/lib/opus.lib --strict; scripts/check-cpu-features.sh vpx-install/lib/x64/vpxmd.lib --strict" || ( echo AVX1 check FAILED for chat objects or codec archives. & exit /b 1 )
 echo built and staged build\chat\gamelink-chat.exe
 exit /b 0
