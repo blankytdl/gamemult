@@ -1,3 +1,12 @@
+// Include the Windows SDK headers before Qt headers. The Windows shell declarations
+// depend on the base Windows types/macros being established first.
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 #include "notifier.h"
 #include <QApplication>
 #include <QColor>
@@ -5,10 +14,6 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QSystemTrayIcon>
-#ifdef _WIN32
-#include <shellapi.h>
-#include <shlobj.h>
-#endif
 namespace gl::social {
 static bool WindowsQuiet() {
 #ifdef _WIN32
