@@ -36,9 +36,24 @@ static const wchar_t *kPipeName = L"\\\\.\\pipe\\GameLinkControl";
 static const size_t kMaxRequest = 64 * 1024;
 static const int kMaxClients = 8;
 
+// Avoid MSVC's wide-character search helpers here: the CRT implementation can
+// emit AVX2 instructions even when this target is built for AVX1-era CPUs.
+static size_t LastPathSeparator( const std::wstring &value ) {
+	for ( size_t i = value.size(); i > 0; --i ) {
+		wchar_t c = value[i - 1];
+		if ( c == L'\\' || c == L'/' ) return i - 1;
+	}
+	return std::wstring::npos;
+}
+static bool NeedsQuotes( const std::wstring &value ) {
+	for ( wchar_t c : value )
+		if ( c == L' ' || c == L'\t' || c == L'"' ) return true;
+	return false;
+}
+
 static std::string Narrow( const std::wstring &w ) { if ( w.empty() ) return ""; int n = WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr ); std::string s( n, 0 ); WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr ); return s; }
 
-static std::wstring ExeDir() { wchar_t p[MAX_PATH * 2]; DWORD n = GetModuleFileNameW( nullptr, p, (DWORD)( sizeof( p ) / sizeof( p[0] ) ) ); std::wstring s( p, n ); size_t i = s.find_last_of( L"\\/" ); return i == std::wstring::npos ? L"." : s.substr( 0, i ); }
+static std::wstring ExeDir() { wchar_t p[MAX_PATH * 2]; DWORD n = GetModuleFileNameW( nullptr, p, (DWORD)( sizeof( p ) / sizeof( p[0] ) ) ); std::wstring s( p, n ); size_t i = LastPathSeparator( s ); return i == std::wstring::npos ? L"." : s.substr( 0, i ); }
 
 // ---- data directory (identity + log), readable only by SYSTEM and Administrators ----
 static std::wstring DataDir() {
@@ -105,7 +120,7 @@ static thread_local HANDLE tlsClientPipe = nullptr;
 static std::wstring Widen( const std::string &s ) { if ( s.empty() ) return L""; int n = MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0 ); std::wstring w( n, 0 ); MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n ); return w; }
 // CommandLineToArgvW-compatible quoting (the arguments are ports and host:port, but the exe path may contain spaces).
 static std::wstring QuoteArg( const std::wstring &a ) {
-	if ( !a.empty() && a.find_first_of( L" \t\"" ) == std::wstring::npos ) return a;
+	if ( !a.empty() && !NeedsQuotes( a ) ) return a;
 	std::wstring o = L"\""; size_t bs = 0;
 	for ( wchar_t c : a ) { if ( c == L'\\' ) { bs++; continue; } if ( c == L'"' ) { o.append( bs * 2 + 1, L'\\' ); o += c; } else { o.append( bs, L'\\' ); o += c; } bs = 0; }
 	o.append( bs * 2, L'\\' ); return o + L"\"";
@@ -137,7 +152,7 @@ static std::unique_ptr<svc::ChildProcess> SpawnServer( const std::vector<std::st
 	bool dup = DuplicateTokenEx( imp, TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary, &primary ) != 0; CloseHandle( imp );
 	if ( !dup ) { err = "cannot prepare the server's token"; return nullptr; }
 	std::wstring exe = Widen( argv[0] ), cmd = QuoteArg( exe ); for ( size_t i = 1; i < argv.size(); i++ ) cmd += L" " + QuoteArg( Widen( argv[i] ) );
-	std::wstring dir = exe.substr( 0, exe.find_last_of( L"\\/" ) );
+	std::wstring dir = exe.substr( 0, LastPathSeparator( exe ) );
 	auto child = std::make_unique<JobChild>();
 	child->job = CreateJobObjectW( nullptr, nullptr ); if ( !child->job ) { CloseHandle( primary ); err = "cannot create the server's job object"; return nullptr; }
 	JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
