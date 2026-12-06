@@ -32,16 +32,19 @@ cross=""; case "$TARGET" in *-gcc) if [ "$(uname -s)" = Linux ]; then cross="x86
 ( cd "$W/build" && CROSS="$cross" "$W/src/configure" --target="$TARGET" --prefix="$PFX" \
     --enable-vp8 --disable-vp9 --enable-static --disable-shared --enable-runtime-cpu-detect \
     --disable-avx2 --disable-avx512 --disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-install-docs --disable-install-bins \
+  && sed -i 's#<WholeProgramOptimization>true</WholeProgramOptimization>#<WholeProgramOptimization>false</WholeProgramOptimization>#g' ./*.vcxproj \
+  && ! grep -q '<WholeProgramOptimization>true</WholeProgramOptimization>' ./*.vcxproj \
+  && echo "MSVC LTCG disabled so AVX1 can be checked in individual object files" \
   && make -j"$(nproc 2>/dev/null || echo 2)" && make install )
 echo "libvpx $VPX_TAG installed in $PFX (target $TARGET)"
-# AVX1 gate: any AVX2 / FMA / BMI / AVX-512 instruction in the produced static library fails the build. Function names are NOT trusted (GL_DISPATCH_ALLOW='^$').
-lib=""
-for candidate in "$PFX"/lib/libvpx.a "$PFX"/lib/vpxmd.lib "$PFX"/lib/vpxmt.lib "$PFX"/lib/x64/vpxmd.lib "$PFX"/lib/x64/vpxmt.lib; do
-  if [ -f "$candidate" ]; then lib="$candidate"; break; fi
-done
-if [ -n "$lib" ]; then
-  OD="${OBJDUMP:-${cross}objdump}"; command -v "$OD" >/dev/null 2>&1 || OD=objdump
-  GL_DISPATCH_ALLOW='^$' OBJDUMP="$OD" scripts/check-cpu-features.sh "$lib" --strict && echo "AVX1 check passed for $lib"
-else
-  echo "WARNING: no libvpx library found in $PFX/lib to check" >&2
-fi
+# Check Release object files, not the final MSVC .lib archive: archive-level disassembly
+# is not supported consistently by the available objdump builds.
+obj_dir="$W/build/x64/Release/vpx"
+[ -d "$obj_dir" ] || { echo "ERROR: libvpx Release object directory is missing: $obj_dir" >&2; exit 1; }
+count=0
+while IFS= read -r -d '' obj; do
+  GL_DISPATCH_ALLOW='^$' scripts/check-cpu-features.sh "$obj" --strict
+  count=$((count + 1))
+done < <(find "$obj_dir" -type f -name '*.obj' -print0)
+[ "$count" -gt 0 ] || { echo "ERROR: no libvpx Release object files found to check" >&2; exit 1; }
+echo "AVX1 check passed for $count libvpx Release object files"
