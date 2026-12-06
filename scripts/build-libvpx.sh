@@ -32,9 +32,12 @@ cross=""; case "$TARGET" in *-gcc) if [ "$(uname -s)" = Linux ]; then cross="x86
 ( cd "$W/build" && CROSS="$cross" "$W/src/configure" --target="$TARGET" --prefix="$PFX" \
     --enable-vp8 --disable-vp9 --enable-static --disable-shared --enable-runtime-cpu-detect \
     --disable-avx2 --disable-avx512 --disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-install-docs --disable-install-bins \
-  && sed -i 's#<WholeProgramOptimization>true</WholeProgramOptimization>#<WholeProgramOptimization>false</WholeProgramOptimization>#g' ./*.vcxproj \
-  && ! grep -q '<WholeProgramOptimization>true</WholeProgramOptimization>' ./*.vcxproj \
-  && echo "MSVC LTCG disabled so AVX1 can be checked in individual object files" \
+  && gen_vcproj="$W/src/build/make/gen_msvs_vcxproj.sh" \
+  && [ -f "$gen_vcproj" ] \
+  && sed -i 's/tag_content WholeProgramOptimization true/tag_content WholeProgramOptimization false/' "$gen_vcproj" \
+  && grep -q 'tag_content WholeProgramOptimization false' "$gen_vcproj" \
+  && ! grep -q 'tag_content WholeProgramOptimization true' "$gen_vcproj" \
+  && echo "MSVC LTCG disabled in the libvpx project generator so AVX1 can be checked in individual object files" \
   && make -j"$(nproc 2>/dev/null || echo 2)" && make install )
 echo "libvpx $VPX_TAG installed in $PFX (target $TARGET)"
 # Check Release object files, not the final MSVC .lib archive: archive-level disassembly
