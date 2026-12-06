@@ -35,7 +35,10 @@ cross=""; case "$TARGET" in *-gcc) if [ "$(uname -s)" = Linux ]; then cross="x86
   && make -j"$(nproc 2>/dev/null || echo 2)" && make install )
 echo "libvpx $VPX_TAG installed in $PFX (target $TARGET)"
 # AVX1 gate: any AVX2 / FMA / BMI / AVX-512 instruction in the produced static library fails the build. Function names are NOT trusted (GL_DISPATCH_ALLOW='^$').
-lib="$(ls "$PFX"/lib/libvpx.a "$PFX"/lib/vpxmd.lib "$PFX"/lib/vpxmt.lib 2>/dev/null | head -1 || true)"
+lib=""
+for candidate in "$PFX"/lib/libvpx.a "$PFX"/lib/vpxmd.lib "$PFX"/lib/vpxmt.lib "$PFX"/lib/x64/vpxmd.lib "$PFX"/lib/x64/vpxmt.lib; do
+  if [ -f "$candidate" ]; then lib="$candidate"; break; fi
+done
 if [ -n "$lib" ]; then
   OD="${OBJDUMP:-${cross}objdump}"; command -v "$OD" >/dev/null 2>&1 || OD=objdump
   GL_DISPATCH_ALLOW='^$' OBJDUMP="$OD" scripts/check-cpu-features.sh "$lib" --strict && echo "AVX1 check passed for $lib"
