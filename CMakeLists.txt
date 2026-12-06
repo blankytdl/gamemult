@@ -31,9 +31,12 @@ if(WIN32)
   target_include_directories(gamelink PRIVATE ${CMAKE_SOURCE_DIR}/gui ${CMAKE_BINARY_DIR}/gui ${CMAKE_SOURCE_DIR}/transport/include)
   target_compile_definitions(gamelink PRIVATE GL_VERSION_STRING="${GL_VERSION}")
   if(MSVC)
-    # Keep MSVC auto-vectorization from emitting AVX2 in the wide-character search.
-    # The GUI does not need SIMD auto-vectorization; /arch:AVX remains the maximum.
-    target_compile_options(gamelink PRIVATE /Qvec-)
+    # MSVC /Qvec- is not a supported switch (it is an Intel compiler option).
+    # /O1 disables the MSVC auto-vectorizer, preventing runtime-dispatched AVX2
+    # loops in the GUI's wide-character search from confusing the strict AVX1
+    # object-file gate. The GUI is not performance-critical; /arch:AVX remains
+    # the maximum ISA for it.
+    target_compile_options(gamelink PRIVATE /O1)
   endif()
   target_link_libraries(gamelink PRIVATE OpenSSL::SSL OpenSSL::Crypto comctl32 comdlg32 shell32 ole32 winhttp user32 gdi32 advapi32 crypt32 ws2_32)
   if(MSVC)
@@ -51,7 +54,7 @@ if(WIN32)
   target_include_directories(gamelink_uitest PRIVATE ${CMAKE_SOURCE_DIR}/gui ${CMAKE_BINARY_DIR}/gui ${CMAKE_SOURCE_DIR}/transport/include)
   target_compile_definitions(gamelink_uitest PRIVATE GL_UI_TEST GL_VERSION_STRING="${GL_VERSION}")
   if(MSVC)
-    target_compile_options(gamelink_uitest PRIVATE /Qvec-)
+    target_compile_options(gamelink_uitest PRIVATE /O1)
   endif()
   target_link_libraries(gamelink_uitest PRIVATE OpenSSL::SSL OpenSSL::Crypto comctl32 comdlg32 shell32 ole32 winhttp user32 gdi32 advapi32 crypt32 ws2_32)
   if(MSVC)
