@@ -91,20 +91,14 @@ int main( int argc, char **argv ) {
 		int fd = socket( AF_INET, SOCK_STREAM, 0 );
 #endif
 		sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons( port ); inet_pton( AF_INET, "127.0.0.2", &a.sin_addr );
-		CHECK( fd !=
+		bool probeSocketCreated = false;
 #ifdef _WIN32
-			INVALID_SOCKET
+		probeSocketCreated = fd != INVALID_SOCKET;
 #else
-			-1
+		probeSocketCreated = fd >= 0;
 #endif
-			, "probe socket created" );
-		if (
-#ifdef _WIN32
-			fd != INVALID_SOCKET
-#else
-			fd >= 0
-#endif
-		) CHECK( connect( fd, (sockaddr *)&a, sizeof( a ) ) != 0, "the port is closed" );
+		CHECK( probeSocketCreated, "probe socket created" );
+		if ( probeSocketCreated ) CHECK( connect( fd, (sockaddr *)&a, sizeof( a ) ) != 0, "the port is closed" );
 #ifdef _WIN32
 		if ( fd != INVALID_SOCKET ) closesocket( fd ); if ( wsaResult == 0 ) WSACleanup();
 #else
