@@ -1,5 +1,12 @@
 // Two real NodeBackends (own identity, own data folder, own TCP listener) talking over loopback, driven through the same ChatBackend
 // interface the window uses. Run with QT_QPA_PLATFORM=offscreen. With a directory argument it also saves screenshots of the real window.
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 #include "../mainwindow.h"
 #include "../nodebackend.h"
 #include <QElapsedTimer>
@@ -12,10 +19,12 @@
 #include <QTimer>
 #include <fstream>
 #include <mutex>
+#ifndef _WIN32
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 using namespace gl::social;
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c, ...) do { g_checks++; if ( !( c ) ) { g_fail++; printf( "  FAIL %s:%d: %s  ", __FILE__, __LINE__, #c ); printf( " " __VA_ARGS__ ); printf( "\n" ); } } while ( 0 )
@@ -75,7 +84,32 @@ int main( int argc, char **argv ) {
 		C->sendText( room, "found you through the session" ); CHECK( WaitFor( [&] { auto r = D->rooms(); return r.size() == 1 && r[0].title == "Cleo" && r[0].unread == 1 && r[0].lastText == "found you through the session"; } ), "and the message arrives" );
 		// the session ends: the chat stops listening
 		{ std::lock_guard<std::mutex> g( mu ); stateC = "idle"; } CHECK( WaitFor( [&] { return C->listenAddress() == "(not in a session)"; } ), "session over: not listening any more" );
-		int fd = socket( AF_INET, SOCK_STREAM, 0 ); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons( port ); inet_pton( AF_INET, "127.0.0.2", &a.sin_addr ); CHECK( connect( fd, (sockaddr *)&a, sizeof( a ) ) != 0, "the port is closed" ); close( fd );
+#ifdef _WIN32
+		WSADATA wsa{}; const int wsaResult = WSAStartup( MAKEWORD( 2, 2 ), &wsa ); CHECK( wsaResult == 0, "Winsock initialized" );
+		SOCKET fd = wsaResult == 0 ? socket( AF_INET, SOCK_STREAM, IPPROTO_TCP ) : INVALID_SOCKET;
+#else
+		int fd = socket( AF_INET, SOCK_STREAM, 0 );
+#endif
+		sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons( port ); inet_pton( AF_INET, "127.0.0.2", &a.sin_addr );
+		CHECK( fd !=
+#ifdef _WIN32
+			INVALID_SOCKET
+#else
+			-1
+#endif
+			, "probe socket created" );
+		if (
+#ifdef _WIN32
+			fd != INVALID_SOCKET
+#else
+			fd >= 0
+#endif
+		) CHECK( connect( fd, (sockaddr *)&a, sizeof( a ) ) != 0, "the port is closed" );
+#ifdef _WIN32
+		if ( fd != INVALID_SOCKET ) closesocket( fd ); if ( wsaResult == 0 ) WSACleanup();
+#else
+		if ( fd >= 0 ) close( fd );
+#endif
 		{ std::lock_guard<std::mutex> g( mu ); stateC = "hosting"; } CHECK( WaitFor( [&] { return C->listenAddress() == "127.0.0.2:47651"; } ), "and listens again in the next session" );
 		CHECK( WaitFor( [&] { auto r = C->rooms(); return r.size() == 1 && r[0].online; }, 15000 ), "the friend is found again; the old chat is still there" ); CHECK( C->messages( room ).size() == 1 );
 	}
