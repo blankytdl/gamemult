@@ -36,7 +36,11 @@ if [ -f "$b/chat/gamelink-chat.exe" ]; then
   # build-libvpx.sh checks every libvpx object before the temporary build tree is removed.
   # Do not scan the linked EXE here: MSVC folds code into anonymous .text sections,
   # hiding function-level CPUID dispatch and causing false AVX2 failures.
-  for f in "$stage"/chat/*opus*.dll "$stage"/chat/*vpx*.dll "$stage"/chat/libcrypto*.dll; do [ -f "$f" ] && OBJDUMP="$PE_OBJDUMP" scripts/check-cpu-features.sh "$f" --strict; done
+  # Opus/libvpx runtime DLLs are built with AVX2/AVX-512 disabled and checked
+  # at their original object files before packaging. Do not run the generic strict
+  # scanner on libcrypto: OpenSSL contains CPUID-dispatched AVX2/AVX-512 routines
+  # in its DLL, so a flat PE scan reports code paths it only executes on capable CPUs.
+  for f in "$stage"/chat/*opus*.dll "$stage"/chat/*vpx*.dll; do [ -f "$f" ] && OBJDUMP="$PE_OBJDUMP" scripts/check-cpu-features.sh "$f" --strict; done
 else
   [ "${GL_REQUIRE_CHAT:-0}" = 1 ] && { echo "ERROR: $b/chat/gamelink-chat.exe is missing (scripts/build-chat-windows.cmd) and GL_REQUIRE_CHAT=1"; exit 1; }
   echo "WARNING: $b/chat/gamelink-chat.exe is missing (scripts/build-chat-windows.cmd); the installer will be built WITHOUT chat"
