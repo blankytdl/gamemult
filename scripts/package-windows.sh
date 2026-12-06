@@ -32,7 +32,11 @@ if [ -f "$b/chat/gamelink-chat.exe" ]; then
   if "$PE_OBJDUMP" -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: .*vpx"; then ls "$stage"/chat/*vpx*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs a libvpx DLL that is not packaged"; miss=1; }; fi   # a static libvpx needs no DLL
   if "$PE_OBJDUMP" -p "$stage/chat/gamelink-chat.exe" 2>/dev/null | grep -qi "DLL Name: libcrypto"; then ls "$stage"/chat/libcrypto*.dll >/dev/null 2>&1 || { echo "ERROR: chat needs libcrypto but it is not packaged"; miss=1; }; fi
   [ $miss = 0 ] || exit 1
-  for f in "$stage"/chat/*.exe "$stage"/chat/*opus*.dll "$stage"/chat/*vpx*.dll "$stage"/chat/libcrypto*.dll; do [ -f "$f" ] && OBJDUMP="$PE_OBJDUMP" scripts/check-cpu-features.sh "$f" --strict; done   # AVX1 only, for our binaries and the bundled codecs
+  # The chat EXE is checked at object level by check-chat-avx1.sh, as are Opus;
+  # build-libvpx.sh checks every libvpx object before the temporary build tree is removed.
+  # Do not scan the linked EXE here: MSVC folds code into anonymous .text sections,
+  # hiding function-level CPUID dispatch and causing false AVX2 failures.
+  for f in "$stage"/chat/*opus*.dll "$stage"/chat/*vpx*.dll "$stage"/chat/libcrypto*.dll; do [ -f "$f" ] && OBJDUMP="$PE_OBJDUMP" scripts/check-cpu-features.sh "$f" --strict; done
 else
   [ "${GL_REQUIRE_CHAT:-0}" = 1 ] && { echo "ERROR: $b/chat/gamelink-chat.exe is missing (scripts/build-chat-windows.cmd) and GL_REQUIRE_CHAT=1"; exit 1; }
   echo "WARNING: $b/chat/gamelink-chat.exe is missing (scripts/build-chat-windows.cmd); the installer will be built WITHOUT chat"
