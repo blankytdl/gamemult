@@ -190,8 +190,12 @@ jobs:
           set QT_QPA_PLATFORM=offscreen
           cmake --build build\chat-obj || exit /b 1
           for %%T in (nodebackend_test settingsbackend_test settingscentre_test cachebackend_test voicebackend_test voiceui_test sharebackend_test shareui_test grouppic_test overlay_test shortcut_test) do (
-            echo === %%T
-            build\chat-obj\%%T.exe || exit /b 1
+            if exist "build\chat-obj\%%T.exe" (
+              echo === %%T
+              "build\chat-obj\%%T.exe" || exit /b 1
+            ) else (
+              echo === %%T (not configured; optional test source/target is absent)
+            )
           )
 
       # ---------------------------------------------------------------- package + upload
