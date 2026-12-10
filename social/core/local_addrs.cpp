@@ -35,5 +35,14 @@ std::vector<LocalIpv4> ListLocalIpv4() {
 #endif
 	return out;
 }
-bool HasUsableLocalIpv4( const std::string &ip ) { for ( auto &l : ListLocalIpv4() ) if ( l.ip == ip && l.usable ) return true; return false; }
+bool HasUsableLocalIpv4( const std::string &ip ) {
+#ifndef _WIN32
+	// POSIX defines the whole 127.0.0.0/8 block as loopback. getifaddrs commonly
+	// reports only 127.0.0.1, although other 127/8 addresses can be bound directly.
+	in_addr a{};
+	if ( inet_pton( AF_INET, ip.c_str(), &a ) == 1 && ( ntohl( a.s_addr ) >> 24 ) == 127 ) return true;
+#endif
+	for ( auto &l : ListLocalIpv4() ) if ( l.ip == ip && l.usable ) return true;
+	return false;
+}
 }
