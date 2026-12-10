@@ -26,7 +26,7 @@ on:
         default: false
 jobs:
   server:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -45,10 +45,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: gamelink-server, path: dist/ }
   compat:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libssl-dev p7zip-full binutils
+      - run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev p7zip-full binutils
       - name: Fetch pinned GBE (SHA-256 verified)
         run: scripts/fetch-gbe.sh
       - name: Build and run compat tests (fake games + real GBE DLLs)
@@ -59,10 +59,10 @@ jobs:
       - name: CPU feature report (informational; stock GBE needs an AVX1-only machine test)
         run: scripts/check-cpu-features.sh compat/gbe/x64/steam_api64.dll || true
   vlan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64
+      - run: sudo apt-get update && sudo apt-get install -y build-essential g++-mingw-w64-x86-64
       - name: Core tests (ASan/UBSan, fuzz) and firewall tests
         run: |
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o vlan_test vlan/tests/vlan_test.cpp vlan/src/vlan.cpp transport/src/json.cpp -Ivlan/include -Itransport/include
@@ -74,7 +74,7 @@ jobs:
           for f in vlan/src/vlan.cpp vlan/src/firewall.cpp vlan/src/wintun_adapter.cpp; do
             x86_64-w64-mingw32-g++ -std=c++17 -O1 -Wall -c $f -Ivlan/include -Itransport/include -o /dev/null; done
   pkg:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -112,12 +112,12 @@ jobs:
           name: gamelink-windows-x64-mingw
           path: dist/*
   cmake-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch binutils
+      - run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch binutils
       - name: Patched GNS (pinned) installed to a prefix
         run: |
           git clone https://github.com/ValveSoftware/GameNetworkingSockets.git /tmp/gns
@@ -143,12 +143,12 @@ jobs:
           GL_TRANSPORT_DEBUG: '1'
         run: go vet ./... && go test -race -count=1 -timeout 900s ./...
   transport-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch
+      - run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch
       - name: Fetch GameNetworkingSockets
         run: |
           git clone https://github.com/ValveSoftware/GameNetworkingSockets.git /tmp/gns
