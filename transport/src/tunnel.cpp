@@ -54,7 +54,7 @@ bool UdpReachable( const std::string &host, int port, int totalMs ) {
 }
 
 struct UdpTlsTunnel::Impl {
-	int udp = -1, tcp = -1; SSL_CTX *ctx = nullptr; SSL *ssl = nullptr; EVP_PKEY *ca = nullptr; sockaddr_in gns{}; bool haveGns = false; std::vector<unsigned char> rx;
+	int udp = -1, tcp = -1; SSL_CTX *ctx = nullptr; SSL *ssl = nullptr; EVP_PKEY *ca = nullptr; sockaddr_in gns{}; in_addr localAddr{}; bool haveGns = false; std::vector<unsigned char> rx;
 	void CloseConn() { if ( ssl ) { SSL_free( ssl ); ssl = nullptr; } if ( tcp >= 0 ) { CLOSESOCK( tcp ); tcp = -1; } rx.clear(); }
 };
 
@@ -96,11 +96,21 @@ bool UdpTlsTunnel::Start( const std::string &host, int port, const std::string &
 	unsigned char pub[32]; if ( !UnhexN( caPubHex, pub, 32 ) ) { err = "bad CA key"; return false; }
 	p_->ca = EVP_PKEY_new_raw_public_key( EVP_PKEY_ED25519, nullptr, pub, 32 ); if ( !p_->ca ) { err = "bad CA key"; return false; }
 	p_->ctx = SSL_CTX_new( TLS_client_method() ); SSL_CTX_set_min_proto_version( p_->ctx, TLS1_2_VERSION ); SSL_CTX_set_verify( p_->ctx, SSL_VERIFY_PEER, nullptr ); SSL_CTX_set_cert_verify_callback( p_->ctx, CertVerify, p_->ca );
-	p_->udp = (int)socket( AF_INET, SOCK_DGRAM, 0 ); if ( p_->udp < 0 ) { err = "cannot create socket"; return false; }
-	sockaddr_in la{}; la.sin_family = AF_INET; la.sin_port = 0; inet_pton( AF_INET, "127.0.0.1", &la.sin_addr );   // loopback only: nobody else can use the tunnel
-	if ( bind( p_->udp, (sockaddr *)&la, sizeof( la ) ) != 0 ) { err = "cannot bind the local tunnel port"; return false; }
-	socklen_t_ l = sizeof( la ); getsockname( p_->udp, (sockaddr *)&la, &l ); localPort_ = ntohs( la.sin_port );
+	// GameNetworkingSockets ignores loopback TURN candidates. Reuse the local interface selected by
+	// the successful TLS route, so GNS can reach this local UDP-to-TLS bridge as a normal relay.
 	if ( !Connect( err ) ) return false;
+	sockaddr_in route{}; socklen_t_ routeLen = sizeof( route );
+	if ( getsockname( p_->tcp, (sockaddr *)&route, &routeLen ) != 0 ) { err = "cannot determine the local address for the TCP relay"; return false; }
+	const unsigned localHost = ntohl( route.sin_addr.s_addr );
+	if ( route.sin_addr.s_addr == htonl( INADDR_ANY ) || ( localHost >> 24 ) == 127 ) { err = "the TCP relay route selected a loopback address; GameNetworkingSockets cannot use it as a TURN candidate"; return false; }
+	char ip[INET_ADDRSTRLEN] = {};
+	if ( !inet_ntop( AF_INET, &route.sin_addr, ip, sizeof( ip ) ) ) { err = "cannot format the local TCP relay address"; return false; }
+	localIP_ = ip; p_->localAddr = route.sin_addr;
+	p_->udp = (int)socket( AF_INET, SOCK_DGRAM, 0 ); if ( p_->udp < 0 ) { err = "cannot create socket"; return false; }
+	sockaddr_in la{}; la.sin_family = AF_INET; la.sin_port = 0; la.sin_addr = route.sin_addr;
+	if ( bind( p_->udp, (sockaddr *)&la, sizeof( la ) ) != 0 ) { err = "cannot bind the local tunnel port to " + localIP_; return false; }
+	socklen_t_ l = sizeof( la ); if ( getsockname( p_->udp, (sockaddr *)&la, &l ) != 0 ) { err = "cannot query the local tunnel port"; return false; }
+	localPort_ = ntohs( la.sin_port );
 	connected_ = true; th_ = std::thread( &UdpTlsTunnel::Loop, this ); return true;
 }
 
@@ -125,7 +135,7 @@ void UdpTlsTunnel::Loop() {
 		if ( select( std::max( p.udp, p.tcp ) + 1, &rs, nullptr, nullptr, &tv ) < 0 ) continue;
 		if ( FD_ISSET( p.udp, &rs ) ) {   // GameNetworkingSockets -> relay
 			sockaddr_in from{}; socklen_t_ fl = sizeof( from ); int n = (int)recvfrom( p.udp, (char *)buf, 4096, 0, (sockaddr *)&from, &fl );
-			if ( n > 0 ) { p.gns = from; p.haveGns = true; if ( sendFrame( buf, n ) ) out_++; else { p.CloseConn(); continue; } }
+			if ( n > 0 && from.sin_addr.s_addr == p.localAddr.s_addr ) { p.gns = from; p.haveGns = true; if ( sendFrame( buf, n ) ) out_++; else { p.CloseConn(); continue; } }   // only this machine may use the local relay bridge
 		}
 		if ( p.ssl && ( FD_ISSET( p.tcp, &rs ) || SSL_pending( p.ssl ) ) ) {   // relay -> GameNetworkingSockets
 			for ( ;; ) {

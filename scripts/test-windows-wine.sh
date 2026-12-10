@@ -5,7 +5,7 @@
 # Not covered under Wine: GNS peer-to-peer between two processes (Wine lacks the GetAdaptersAddresses variant GNS uses).
 set -uo pipefail
 cd "$(dirname "$0")/.."; ROOT="$PWD"; b="$(cd "${1:-build-mingw}" && pwd)"; WINE="${WINE:-/usr/lib/wine/wine64}"; [ -x "$WINE" ] || WINE="$(command -v wine64 || command -v wine)"
-export WINEPREFIX="${WINEPREFIX:-/tmp/gl-wineprefix}"; SERVER="$(dirname "$WINE")/wineserver"; [ -x "$SERVER" ] || SERVER="$(command -v wineserver)"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gamelink-wineprefix}"; mkdir -p "$WINEPREFIX"; chmod 700 "$WINEPREFIX"; SERVER="$(dirname "$WINE")/wineserver"; [ -x "$SERVER" ] || SERVER="$(command -v wineserver)"
 UI_LOG=${UI_LOG:-}
 wine() { env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 GL_CHAT_EXE="Z:${b//\//\\}\\gl_fake_chat.exe" GL_FAKE_CHAT_LOG="Z:/tmp/gl-fake-chat.log" GAMELINK_PIPE='\\.\pipe\GLTest' GAMELINK_GUI_CONFIG="Z:${GUI_CFG//\//\\}" GL_UI_TEST_LOG="${UI_LOG:-}" "$WINE" "$@"; }
 winet() { local t=$1; shift; timeout "$t" env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 GL_CHAT_EXE="Z:${b//\//\\}\\gl_fake_chat.exe" GL_FAKE_CHAT_LOG="Z:/tmp/gl-fake-chat.log" GAMELINK_PIPE='\\.\pipe\GLTest' GAMELINK_GUI_CONFIG="Z:${GUI_CFG//\//\\}" GL_UI_TEST_LOG="${UI_LOG:-}" "$WINE" "$@"; }   # like wine(), but usable with timeout

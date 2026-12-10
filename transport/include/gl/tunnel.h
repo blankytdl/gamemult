@@ -18,12 +18,13 @@ public:
 	UdpTlsTunnel(); ~UdpTlsTunnel();
 	// Connects (TCP + TLS + CA check) and starts forwarding; false with err set if the server cannot be reached or verified.
 	bool Start( const std::string &host, int port, const std::string &caPubHex, std::string &err );
-	int LocalPort() const { return localPort_; }          // 127.0.0.1 UDP port to give to GameNetworkingSockets
+	int LocalPort() const { return localPort_; }          // local UDP port to give to GameNetworkingSockets
+	const std::string &LocalAddress() const { return localIP_; } // non-loopback address selected by the TLS route
 	bool Connected() const { return connected_; }
 	unsigned long long FramesOut() const { return out_; } unsigned long long FramesIn() const { return in_; }
 private:
 	struct Impl; std::unique_ptr<Impl> p_;
 	void Loop(); bool Connect( std::string &err );
-	std::string host_, caPub_; int port_ = 0, localPort_ = 0; std::atomic<bool> stop_{ false }, connected_{ false }; std::atomic<unsigned long long> out_{ 0 }, in_{ 0 }; std::thread th_;
+	std::string host_, caPub_, localIP_; int port_ = 0, localPort_ = 0; std::atomic<bool> stop_{ false }, connected_{ false }; std::atomic<unsigned long long> out_{ 0 }, in_{ 0 }; std::thread th_;
 };
 }

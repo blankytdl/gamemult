@@ -68,7 +68,7 @@ bool Transport::Provision( std::string &err ) {
 				want = want || !udpOk_;
 				if ( want ) { auto tn = std::make_unique<UdpTlsTunnel>(); std::string terr; if ( tn->Start( tlsHost, tlsPort, caPubHex_, terr ) ) tunnel_ = std::move( tn ); else { lastTunnelError_ = terr; if ( o_.tcpRelay == "always" ) { err = "TCP relay unavailable: " + terr; return false; } } }
 			}
-			if ( tunnel_ ) { srv = "turn:127.0.0.1:" + std::to_string( tunnel_->LocalPort() ); relayForced_ = true; }
+			if ( tunnel_ ) { srv = "turn:" + tunnel_->LocalAddress() + ":" + std::to_string( tunnel_->LocalPort() ); relayForced_ = true; }
 			const bool turnServerSet = u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_ServerList, srv.c_str() );
 			const bool turnUserSet = u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_UserList, j.str( "username" ).c_str() );
 			const bool turnPassSet = u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_PassList, j.str( "password" ).c_str() );
