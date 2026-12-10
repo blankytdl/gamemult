@@ -392,3 +392,64 @@ jobs:
         run: |
           sudo pip install --break-system-packages pyroute2
           sudo -E env "PATH=$PATH" python3 compat/tests/gbe_live/vlan_live.py
+
+  # Collect every distributable produced by the platform jobs into one downloadable ZIP.
+  # The original per-platform artifacts remain available separately above.
+  all-platforms-zip:
+    name: Bundle all platform builds into one ZIP
+    runs-on: ubuntu-24.04
+    needs: [windows, mingw-wine, server]
+    steps:
+      - name: Download MSVC Windows x64 package (includes Qt chat when enabled)
+        uses: actions/download-artifact@v4
+        with:
+          name: gamelink-windows-x64
+          path: collected/windows-msvc
+      - name: Download MinGW Windows x64 package
+        uses: actions/download-artifact@v4
+        with:
+          name: gamelink-windows-x64-mingw
+          path: collected/windows-mingw
+      - name: Download Linux and Windows server binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: gamelink-server
+          path: collected/server
+      - name: Create one ZIP containing all platform deliverables
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) VERSION="0.0.0-dev";; esac
+          ROOT="GameLink-${VERSION}-all-platforms"
+          mkdir -p "dist/$ROOT/windows-msvc" "dist/$ROOT/windows-mingw" "dist/$ROOT/server"
+          cp -a collected/windows-msvc/. "dist/$ROOT/windows-msvc/"
+          cp -a collected/windows-mingw/. "dist/$ROOT/windows-mingw/"
+          cp -a collected/server/. "dist/$ROOT/server/"
+          cat > "dist/$ROOT/README.txt" <<'TXT'
+          GameLink - all platform build bundle
+
+          windows-msvc/
+            MSVC x64 portable ZIP and Setup installer. Includes the Qt chat
+            when the workflow's skip_chat option was not enabled.
+
+          windows-mingw/
+            MinGW x64 portable ZIP and Setup installer. This build does not
+            include the Qt chat.
+
+          server/
+            Standalone GameLink server binaries for Windows x64 and Linux x64.
+
+          Each platform folder contains its own SHA256SUMS.txt where supplied.
+          The separate per-platform GitHub Actions artifacts are also retained.
+          TXT
+          (cd dist && zip -qr "$ROOT.zip" "$ROOT")
+          sha256sum "dist/$ROOT.zip" > "dist/$ROOT.zip.sha256"
+          ls -lh "dist/$ROOT.zip" "dist/$ROOT.zip.sha256"
+      - name: Upload the combined all-platforms ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamelink-all-platforms-zip
+          path: |
+            dist/GameLink-*-all-platforms.zip
+            dist/GameLink-*-all-platforms.zip.sha256
