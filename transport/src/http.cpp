@@ -69,12 +69,31 @@ HttpResponse HttpRequest( const std::string &method, const std::string &host, in
 	if ( head.size() < 12 || head.compare( 0, 5, "HTTP/" ) ) { r.error = "bad status line"; return r; }
 	r.status = atoi( head.c_str() + head.find( ' ' ) + 1 );
 	std::string lh = head; for ( auto &c : lh ) c = (char)tolower( (unsigned char)c );
+	{ size_t d = lh.find( "\r\ndate:" ); if ( d != std::string::npos ) { size_t st = d + 7, en = head.find( "\r\n", st ); std::string v = head.substr( st, en == std::string::npos ? std::string::npos : en - st ); size_t a = v.find_first_not_of( " \t" ); r.date = a == std::string::npos ? "" : v.substr( a ); } }
 	if ( lh.find( "transfer-encoding: chunked" ) != std::string::npos ) {
 		std::string out; size_t p = 0;
 		while ( p < b.size() ) { size_t e = b.find( "\r\n", p ); if ( e == std::string::npos ) break; size_t n = strtoul( b.substr( p, e - p ).c_str(), nullptr, 16 ); p = e + 2; if ( n == 0 || p + n > b.size() ) break; out.append( b, p, n ); p += n + 2; }
 		r.body = out;
 	} else r.body = b;
 	return r;
+}
+
+bool ParseHttpDate( const std::string &s, long long &epochMs ) {
+	char wd[8] = { 0 }, mon[8] = { 0 }, tz[8] = { 0 }; int d = 0, y = 0, hh = 0, mm = 0, ss = 0;
+	if ( s.size() > 40 || sscanf( s.c_str(), "%3s, %d %3s %d %d:%d:%d %3s", wd, &d, mon, &y, &hh, &mm, &ss, tz ) != 8 || strcmp( tz, "GMT" ) != 0 ) return false;
+	static const char *M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }; int m = 0; for ( int i = 0; i < 12; ++i ) if ( strcmp( mon, M[i] ) == 0 ) m = i + 1;
+	if ( !m || d < 1 || d > 31 || y < 1970 || y > 2200 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 60 ) return false;
+	// days from civil (Howard Hinnant): proleptic Gregorian, no timegm() so it behaves the same on every platform
+	int yy = y - ( m <= 2 ); long long era = ( yy >= 0 ? yy : yy - 399 ) / 400; long long yoe = yy - era * 400; long long doy = ( 153 * ( m + ( m > 2 ? -3 : 9 ) ) + 2 ) / 5 + d - 1; long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; long long days = era * 146097 + doe - 719468;
+	epochMs = ( ( days * 24 + hh ) * 60 + mm ) * 60000LL + (long long)ss * 1000LL; return true;
+}
+bool CanBindUdp( const std::string &ip, int port ) {
+#ifdef _WIN32
+	WSADATA w; WSAStartup( MAKEWORD( 2, 2 ), &w );   // reference counted: safe next to the service's own use
+#endif
+	in_addr a{}; if ( port < 0 || port > 65535 || inet_pton( AF_INET, ip.c_str(), &a ) != 1 ) return false;
+	sock_t s = socket( AF_INET, SOCK_DGRAM, 0 ); if ( s == (sock_t)INVALID_SOCKET ) return false;
+	sockaddr_in sa{}; sa.sin_family = AF_INET; sa.sin_addr = a; sa.sin_port = htons( (unsigned short)port ); bool ok = bind( s, (sockaddr *)&sa, sizeof sa ) == 0; closesock( s ); return ok;
 }
 
 HttpResponse SignedRequest( const Identity &id, const std::string &method, const std::string &host, int port, const std::string &path, const std::string &body, int timeoutMs ) {

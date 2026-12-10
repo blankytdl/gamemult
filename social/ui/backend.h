@@ -5,6 +5,7 @@
 #include <QObject>
 
 namespace gl::social {
+class WatchController;
 class ChatBackend : public QObject {
 	Q_OBJECT
 public:
@@ -56,6 +57,26 @@ public:
 	virtual void setPeerVolume( const QString &, int ) {} virtual void resetPeerVolumes() {}
 	virtual QList<VoiceDiag> voiceDiagnostics() const { return {}; }
 	virtual void declineCall( const QString & ) {}
+	// ---- the shared network: nobody has to stay online. Roles are "guest" | "member" | "admin" | "owner". All calls are quick (local state) and run on the GUI thread.
+	virtual bool networkAvailable() const { return false; }
+	virtual NetworkInfo networkInfo() const { return {}; }
+	virtual QList<NetMsg> networkMessages( const QString & /*roomId*/ ) const { return {}; }
+	virtual bool networkCreate( const QString &, QString &err ) { err = "Not available in this backend."; return false; }
+	virtual bool networkJoin( const QString & /*networkId*/, QString &err ) { err = "Not available in this backend."; return false; }
+	virtual void networkLeave() {}
+	virtual bool networkApprove( const QString &, const QString & /*role*/, QString &err ) { err = "Not available in this backend."; return false; }
+	virtual bool networkReject( const QString & ) { return false; }
+	virtual bool networkRemove( const QString &, QString &err ) { err = "Not available in this backend."; return false; }
+	virtual bool networkSetRole( const QString &, const QString & /*role*/, QString &err ) { err = "Not available in this backend."; return false; }
+	virtual bool networkCreateRoom( const QString &, const QString & /*description*/, QString & /*roomId*/, QString &err ) { err = "Not available in this backend."; return false; }
+	virtual void networkMarkRead( const QString & /*roomId*/ ) {}   // this PC has read the room up to its newest message (replicated)
+	virtual bool networkSend( const QString & /*roomId*/, const QString &, QString &err ) { err = "Not available in this backend."; return false; }
+	// ---- join a server by its address alone: ask it for its CA key, show the fingerprint, trust it only after the user confirmed it; a changed key is refused. Blocking (up to a few seconds).
+	virtual ServerProbe serverProbe( const QString & /*address*/ ) { ServerProbe p; p.error = "Not available in this backend."; return p; }
+	virtual bool serverTrust( const QString & /*address*/, const ServerProbe &, bool /*comparedOutOfBand*/, bool /*replace*/, QString &err ) { err = "Not available in this backend."; return false; }
+	// the chat that belongs to a network room, for voice calls, screen sharing and file transfer (those work in chat groups): created on first use with the network's members, found again later. "" + err if it cannot be made.
+	virtual QString networkOpenChat( const QString & /*networkRoomId*/, QString &err ) { err = "Not available in this backend."; return {}; }
+	virtual WatchController *watch() { return nullptr; }   // Watch together (Syncplay protocol over the virtual LAN); null where the backend has none (the demo one)
 	virtual QString createGroup( const QString & /*title*/, const QStringList & /*memberKeys*/ ) { return {}; }   // a chat with 2+ other people; returns its room id
 	// ---- overlay data (shared by the Gaming Overlay and the Voice Overlay: ONE backend, ONE identity, ONE call). Friends and presence come from the GameLink service, never from the raw session peer list.
 	virtual void setOverlayDataWanted( bool /*wanted*/ ) {}                       // the friends/session poll runs only while an overlay needs it
@@ -84,7 +105,7 @@ signals:
 	void overlayDataChanged(); void shareChanged(); void videoFrame( const QString &userId );              // shareChanged: our share started/stopped/paused/changed format; videoFrame: a new picture for that person's tile
 	void incomingCall( const QString &roomId, const QString &who );           // somebody started a call in a chat we are in: a prompt, never an open microphone
 	void inputLevel( float db ); void audioDevicesChanged();
-	void roomsChanged();
+	void roomsChanged(); void networkChanged();   // networkChanged: members, rooms, messages, coordinator or join requests of the shared network changed
 	void messageAdded( const gl::social::Message &m );
 	void messageChanged( const gl::social::Message &m );                       // progress, delivery ticks, pause state
 	void voiceChanged();

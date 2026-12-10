@@ -17,7 +17,7 @@ static std::string ReadAll( const std::string &p ) { std::ifstream f( p, std::io
 static void WriteAtomic( const std::string &p, const std::string &s ) { std::string t = p + ".tmp"; { std::ofstream f( t, std::ios::binary | std::ios::trunc ); f << s; } std::error_code ec; fs::rename( t, p, ec ); }
 
 Node::Node( Identity &id, NodeConfig cfg, Transport &tr, NodeEvents ev )
-	: id_( id ), cfg_( std::move( cfg ) ), tr_( tr ), ev_( std::move( ev ) ), me_( id.PublicHex() ), store_( cfg_.dataDir + "/chat" ), blobs_( cfg_.dataDir + "/blobs" ), seeder_( blobs_ ) { blobs_.SetClock( [this] { return Now(); } ); LoadState(); }
+	: id_( id ), cfg_( std::move( cfg ) ), tr_( tr ), ev_( std::move( ev ) ), me_( id.PublicHex() ), store_( cfg_.dataDir + "/chat" ), blobs_( cfg_.dataDir + "/blobs" ), seeder_( blobs_ ) { blobs_.SetClock( [this] { return Now(); } ); LoadState(); InitNet(); }
 Node::~Node() {}
 int64_t Node::Now() const { return cfg_.now ? cfg_.now() : int64_t( std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::system_clock::now().time_since_epoch() ).count() ); }
 std::string Node::RandHex( int n ) const { std::string b( n, '\0' ); RAND_bytes( (unsigned char *)&b[0], n ); return ToHex( (const unsigned char *)b.data(), b.size() ); }
@@ -57,12 +57,12 @@ void Node::SendCtl( int link, const std::string &json ) { tr_.Send( link, Encode
 void Node::SendEnv( int link, Envelope e ) { e.ts = Now(); SignEnvelope( id_, e ); tr_.Send( link, EncodeFrame( FrameKind::Json, EncodeEnvelope( e ) ) ); }
 void Node::SendTo( const std::string &key, const std::string &json ) { if ( Link *l = LinkOf( key ) ) SendCtl( l->id, json ); }
 void Node::CloseLink( int link, const char * ) { auto it = links_.find( link ); if ( it == links_.end() ) return; Link l = std::move( it->second ); links_.erase( it ); tr_.Close( link );
-	if ( l.authed && keyLink_.count( l.key ) && keyLink_[l.key] == link ) { keyLink_.erase( l.key ); std::string k = l.key; CallLinkLost( k ); for ( auto &t : transfers_ ) t.second->PeerOffline( k ); Emit( [this, k] { if ( ev_.presence ) ev_.presence( k, false ); } ); } }
+	if ( l.authed && keyLink_.count( l.key ) && keyLink_[l.key] == link ) { keyLink_.erase( l.key ); std::string k = l.key; CallLinkLost( k ); if ( net_ ) net_->PeerDown( k ); for ( auto &t : transfers_ ) t.second->PeerOffline( k ); Emit( [this, k] { if ( ev_.presence ) ev_.presence( k, false ); } ); } }
 void Node::OnLinkOpen( int link, bool outgoing ) {
 	Scope s( *this ); Link &l = links_[link]; l.id = link; l.outgoing = outgoing; l.open = true; l.nonceMine = RandHex( 16 ); SendCtl( link, "{\"k\":\"hi\",\"v\":1,\"nonce\":" + Q( l.nonceMine ) + "}" );
 }
 void Node::OnLinkClosed( int link ) { Scope s( *this ); auto it = links_.find( link ); if ( it == links_.end() ) return; Link l = std::move( it->second ); links_.erase( it );
-	if ( l.authed && keyLink_.count( l.key ) && keyLink_[l.key] == link ) { keyLink_.erase( l.key ); std::string k = l.key; CallLinkLost( k ); for ( auto &t : transfers_ ) t.second->PeerOffline( k ); Emit( [this, k] { if ( ev_.presence ) ev_.presence( k, false ); } ); } }
+	if ( l.authed && keyLink_.count( l.key ) && keyLink_[l.key] == link ) { keyLink_.erase( l.key ); std::string k = l.key; CallLinkLost( k ); if ( net_ ) net_->PeerDown( k ); for ( auto &t : transfers_ ) t.second->PeerOffline( k ); Emit( [this, k] { if ( ev_.presence ) ev_.presence( k, false ); } ); } }
 void Node::OnBytes( int link, const char *d, size_t n ) {
 	Scope s( *this ); auto it = links_.find( link ); if ( it == links_.end() ) return; std::vector<FrameReader::Frame> frames;
 	if ( !it->second.rd.Feed( d, n, frames ) ) { CloseLink( link, "bad frame" ); return; }
@@ -89,7 +89,7 @@ void Node::HandleEnvelope( Link &l, const std::string &json ) {
 	if ( e.type == "auth" ) { if ( l.authed ) return; OnAuth( l, e, body ); return; }
 	if ( !l.authed ) { CloseLink( l.id, "not authenticated" ); return; }
 	if ( e.from != l.key ) { CloseLink( l.id, "message not from the authenticated key" ); return; }   // nobody relays for anybody else
-	if ( e.type == "msg" ) OnMsg( l, e, body ); else if ( e.type == "room" ) OnRoomCreate( l, e, body ); else if ( e.type == "leave" ) OnLeave( l, e ); else if ( e.type == "profile" ) OnProfile( l, e, body ); else if ( e.type == "call" ) OnCall( l, e, body ); else if ( e.type == "roompic" ) OnRoomPic( l, e, body );
+	if ( e.type == "msg" ) OnMsg( l, e, body ); else if ( e.type == "room" ) OnRoomCreate( l, e, body ); else if ( e.type == "leave" ) OnLeave( l, e ); else if ( e.type == "profile" ) OnProfile( l, e, body ); else if ( e.type == "call" ) OnCall( l, e, body ); else if ( e.type == "net" ) OnNet( l, e, body ); else if ( e.type == "watch" ) OnWatch( l, e, body ); else if ( e.type == "roompic" ) OnRoomPic( l, e, body );
 }
 void Node::OnAuth( Link &l, const Envelope &e, const Json &body ) {
 	if ( !l.sentAuth || body.str( "nonce" ) != l.nonceMine ) { CloseLink( l.id, "auth does not answer our nonce" ); return; }   // a replayed auth from another session fails here
@@ -102,7 +102,8 @@ void Node::OnAuth( Link &l, const Envelope &e, const Json &body ) {
 	Contact &c = contacts_[l.key]; c.key = l.key; std::string nm = CleanName( body.str( "name" ) ); if ( !nm.empty() ) c.name = nm; if ( auto *p = body.get( "pfp" ) ) RegisterPfp( l.key, *p ); SaveContacts();
 	std::string k = l.key; Emit( [this, k] { if ( ev_.presence ) ev_.presence( k, true ); if ( ev_.profile ) ev_.profile( k ); if ( ev_.rooms ) ev_.rooms(); } );
 	if ( oldId && oldId != l.id ) { auto o = links_.find( oldId ); if ( o != links_.end() ) { o->second.authed = false; tr_.Close( oldId ); links_.erase( o ); } }   // two connections crossed: keep the newest
-	FlushOutbox( k ); SendRoomPicsTo( k ); CallLinkBack( k );
+	FlushOutbox( k ); SendRoomPicsTo( k ); CallLinkBack( k ); ResendWatchTo( k );
+	if ( net_ ) { std::string a = l.addr; if ( a.empty() ) { auto c = contacts_.find( k ); if ( c != contacts_.end() ) a = c->second.addr; } net_->PeerUp( k, a ); }
 }
 void Node::EnsureLink( const std::string &key ) {
 	if ( LinkOf( key ) ) return; auto c = contacts_.find( key ); if ( c == contacts_.end() || c->second.addr.empty() ) return;

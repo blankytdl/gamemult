@@ -10,9 +10,10 @@ static bool Ipv4( const std::string &s ) {
 	while ( i <= s.size() ) { size_t j = s.find( '.', i ); if ( j == std::string::npos ) j = s.size(); std::string p = s.substr( i, j - i ); if ( p.empty() || p.size() > 3 || ( p.size() > 1 && p[0] == '0' ) ) return false; int v = 0; for ( char c : p ) { if ( c < '0' || c > '9' ) return false; v = v * 10 + ( c - '0' ); } if ( v > 255 ) return false; parts++; if ( j == s.size() ) break; i = j + 1; }
 	return parts == 4 && s != "0.0.0.0" && s != "255.255.255.255" && s.compare( 0, 2, "22" ) != 0 && s.compare( 0, 2, "23" ) != 0;   // no unspecified, broadcast or multicast
 }
+static std::string Clip( const std::string &s, size_t n );
 bool ParseStatus( const std::string &json, SessionInfo &out ) {
 	out = SessionInfo(); Json j; if ( json.empty() || json.size() > ( 4u << 20 ) || !ParseJson( json, j ) || j.type != Json::Obj ) return false; auto *ok = j.get( "ok" ); if ( !ok || ok->type != Json::Bool || !ok->b ) return false;
-	out.state = j.str( "state" ); std::string vip = j.str( "vip" ); if ( Ipv4( vip ) && ( out.state == "hosting" || out.state == "joined" || out.state == "joining" || out.state == "lan" ) ) out.vip = vip;
+	out.state = j.str( "state" ); out.adapter = Clip( j.str( "adapter" ), 16 ); out.adapterError = Clip( j.str( "adapterError" ), 200 ); std::string vip = j.str( "vip" ); if ( Ipv4( vip ) && ( out.state == "hosting" || out.state == "joined" || out.state == "joining" || out.state == "lan" ) ) out.vip = vip;
 	if ( !out.vip.empty() ) if ( auto *a = j.get( "peerList" ) ) if ( a->type == Json::Arr ) for ( auto &p : a->a ) { if ( p.type != Json::Obj ) continue; std::string ip = p.str( "ip" ); if ( Ipv4( ip ) && ip != out.vip && out.peers.size() < 256 && std::find( out.peers.begin(), out.peers.end(), ip ) == out.peers.end() ) out.peers.push_back( ip ); }
 	out.ok = true; return true;
 }

@@ -12,10 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/crc32"
-	"log"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -289,14 +287,11 @@ func (t *TURN) dispatch(ua *net.UDPAddr, pkt []byte) {
 
 func (t *TURN) send(to *net.UDPAddr, b []byte) {
 	if to.Zone == "tcp" { // a client tunnelled over TCP/TLS: the zone marks the transport so its address never collides with a UDP client
-		if os.Getenv("GL_SVC_DEBUG") != "" { log.Printf("[turn-tls] send to=%s bytes=%d type=%04x", to, len(b), func() uint16 { if len(b)>=2 { return binary.BigEndian.Uint16(b[:2]) }; return 0 }()) }
 		t.tcpMu.Lock()
 		c := t.tcp[to.String()]
 		t.tcpMu.Unlock()
 		if c != nil {
 			c.write(b)
-		} else if os.Getenv("GL_SVC_DEBUG") != "" {
-			log.Printf("[turn-tls] no stream client for to=%s", to)
 		}
 		return
 	}

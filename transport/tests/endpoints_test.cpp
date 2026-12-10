@@ -1,5 +1,6 @@
 // Endpoint manager + troubleshooting wizard tests with fakes only (no sockets, no firewall). WRITTEN IN WIP13, NOT YET RUN.
 #include <gl/endpoints.h>
+#include <gl/http.h>
 #include <gl/netdiag.h>
 #include <cstdio>
 #include <filesystem>
@@ -16,6 +17,10 @@ static ep::Endpoint Upd( const std::string &n, const std::string &a ) { ep::Endp
 static const std::string PIN1( 64, 'a' ), PIN2( 64, 'b' );
 
 int main() {
+	// ---- HTTP date and UDP probe (portable parts of the clock and socket checks)
+	{ long long ms = 0; CHECK( ParseHttpDate( "Sun, 06 Nov 1994 08:49:37 GMT", ms ) && ms == 784111777000LL, "RFC 7231 example date: %lld", ms ); CHECK( ParseHttpDate( "Thu, 01 Jan 1970 00:00:00 GMT", ms ) && ms == 0, "epoch" ); CHECK( ParseHttpDate( "Sat, 29 Feb 2020 12:00:00 GMT", ms ) && ms == 1582977600000LL, "leap day" );
+	  for ( const char *bad : { "", "yesterday", "Sun, 06 Nov 1994 08:49:37 PST", "Sun, 32 Nov 1994 08:49:37 GMT", "Sun, 06 Foo 1994 08:49:37 GMT", "Sun, 06 Nov 1969 08:49:37 GMT" } ) CHECK( !ParseHttpDate( bad, ms ), "date rejected: %s", bad );
+	  CHECK( CanBindUdp( "127.0.0.1", 0 ), "loopback UDP can be opened" ); CHECK( !CanBindUdp( "not-an-ip", 0 ) && !CanBindUdp( "127.0.0.1", 70000 ), "bad address or port refused" ); CHECK( !CanBindUdp( "192.0.2.123", 0 ), "an address that is not on this PC cannot be bound" ); }
 	// ---- validation
 	std::string h; int p = 0;
 	CHECK( ep::SplitHostPort( "play.example.org:8080", h, p ) && h == "play.example.org" && p == 8080, "host:port" ); CHECK( ep::SplitHostPort( "203.0.113.5:80", h, p ) && p == 80, "ipv4" ); CHECK( ep::SplitHostPort( "[::1]:9", h, p ) && h == "::1", "ipv6" );
@@ -57,10 +62,10 @@ int main() {
 	  auto u = Upd( "U", "https://u.org/" ); CHECK( ep::CheckEndpoint( u, tp, 1 ).state == "tls-unpinned", "unpinned" ); u.tlsPin = PIN1; CHECK( ep::CheckEndpoint( u, tp, 1 ).state == "ok", "pinned ok" ); observed = PIN2; auto m = ep::CheckEndpoint( u, tp, 1 ); CHECK( m.state == "tls-mismatch" && m.observedPin == PIN2, "mismatch reported" ); }
 
 	// ---- wizard: read-only checks
-	{ bool ruleThere = false, adminOK = true; int adds = 0, removes = 0; std::vector<std::string> logs; diag::Env env; env.mediaPort = 40000;
+	{ bool ruleThere = false, adminOK = true; int adds = 0, removes = 0; std::vector<std::string> logs; diag::Env env; 
 	  env.localIPv4 = [] { return std::vector<std::string>{ "192.168.1.20" }; }; env.inSession = [] { return true; }; env.virtualAdapterPresent = [] { return true; }; env.firewallRuleExists = [&]( const std::string & ) { return ruleThere; };
 	  env.addFirewallRule = [&]( const std::string &, std::string &e ) { if ( !adminOK ) { e = "access denied"; return false; } ruleThere = true; ++adds; return true; }; env.removeFirewallRule = [&]( const std::string &, std::string & ) { ruleThere = false; ++removes; return true; };
-	  env.canBindUdp = []( int ) { return true; }; env.nowMs = [] { return (int64_t)1000000; }; env.serverClock = []( const ep::Endpoint &, int64_t &t, std::string & ) { t = 1000000 + 300000; return true; }; env.log = [&]( const std::string &op, const std::string &s, bool ok, const std::string & ) { logs.push_back( op + ":" + s + ":" + ( ok ? "ok" : "fail" ) ); };
+	  env.virtualIp = [] { return std::string( "10.77.0.2" ); }; env.canBindUdp = []( const std::string &ip ) { return ip == "10.77.0.2"; }; env.nowMs = [] { return (int64_t)1000000; }; env.serverClock = []( const ep::Endpoint &, int64_t &t, std::string & ) { t = 1000000 + 300000; return true; }; env.log = [&]( const std::string &op, const std::string &s, bool ok, const std::string & ) { logs.push_back( op + ":" + s + ":" + ( ok ? "ok" : "fail" ) ); };
 	  ep::Probes pr; pr.tcp = []( const std::string &host, int, int, int &rtt, std::string &e ) { if ( host == "up.org" ) { rtt = 5; return true; } e = "timeout"; return false; };
 	  std::vector<ep::Endpoint> eps = { Srv( "Up", "up.org:1" ), Srv( "Down", "down.org:1" ) }; eps[0].id = "ep-1"; eps[1].id = "ep-2";
 	  auto find = [&]( const std::vector<diag::Finding> &f, const std::string &id ) -> const diag::Finding * { for ( auto &x : f ) if ( x.id == id ) return &x; return nullptr; };

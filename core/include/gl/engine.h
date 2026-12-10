@@ -23,6 +23,8 @@ struct EngineOptions {
 	int inviteValiditySec = 24 * 3600;       // 0 = invites never expire
 	std::function<void( const std::string & )> onEvent;   // forwards session events + "SERVER <host:port> <rtt>ms"
 	bool relayOnly = false;
+	// host: called with the chosen server's host:port before connecting. Fill pinCaHex to require that CA key (a server the user has verified); return false (err set) to refuse it. Empty = trust what the server presents, as before.
+	std::function<bool( const std::string &hostPort, std::string &pinCaHex, std::string &err )> serverPin;
 	std::string password;                    // host: required of joiners (empty = open); join: the password to present
 	bool requireApproval = false;            // host: every joiner waits for Approve()/Deny()
 	int revocationPollMs = 30000;

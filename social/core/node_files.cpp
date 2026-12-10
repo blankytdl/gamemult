@@ -91,6 +91,7 @@ void Node::SetBandwidth( int64_t total, int64_t per, int maxDl ) {
 }
 void Node::Tick() {
 	Scope s( *this ); int64_t now = Now();
+	if ( net_ ) { net_->Tick(); if ( net_->Active() ) for ( auto &m : net_->View().members ) if ( !m.me ) EnsureLink( m.key ); if ( net_->Waiting() ) for ( auto &kv : contacts_ ) EnsureLink( kv.first ); }   // a joiner dials everyone it knows: any member can hear the request   // the members of the shared network are dialled whenever their address is known
 	for ( auto &kv : outbox_ ) { EnsureLink( kv.first ); }
 	for ( auto &kv : roomAnnounce_ ) { EnsureLink( kv.first ); }
 	for ( auto &kv : transfers_ ) {

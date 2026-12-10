@@ -1,4 +1,5 @@
 #include "nodebackend.h"
+#include "../core/local_addrs.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -21,12 +22,15 @@ static bool Hex64( const QString &s ) { static const QRegularExpression re( "^[0
 NodeBackend::NodeBackend( const NodeBackendOptions &o, QObject *parent ) : ChatBackend( parent ), opt_( o ) {
 	qRegisterMetaType<core::StoredMsg>( "gl::social::core::StoredMsg" ); QDir().mkpath( o.dataDir ); loadSettings(); if ( !o.name.isEmpty() ) set_.name = o.name;
 	if ( set_.downloadDir.isEmpty() ) set_.downloadDir = QStandardPaths::writableLocation( QStandardPaths::DownloadLocation ) + "/GameLink";
+	core::ListenerOps lo; lo.addressReady = []( const std::string &ip ) { return core::HasUsableLocalIpv4( ip ); }; lo.listen = [this]( const std::string &ip, int port ) { return tr_.ListenEx( ip, port ); }; lo.stop = [this] { tr_.StopListening(); };
+	lo.nowMs = [] { return int64_t( std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now().time_since_epoch() ).count() ); }; listener_ = std::make_unique<core::ListenerSupervisor>( lo );
 	id_ = std::make_unique<Identity>(); std::string err; if ( !id_->LoadOrCreate( S( o.dataDir + "/identity.key" ), err ) ) { err_ = "identity: " + Q( err ); return; }
 	if ( !o.listenIp.isEmpty() ) { if ( !tr_.Listen( S( o.listenIp ), o.listenPort, err ) ) { err_ = "listen: " + Q( err ); return; } boundIp_ = o.listenIp; }
 	core::NodeConfig c; c.dataDir = S( o.dataDir + "/node" ); c.name = S( set_.name ); core::NodeEvents ev; qRegisterMetaType<core::CallEvent>( "gl::social::core::CallEvent" );
 	if ( !o.listenIp.isEmpty() ) setSubnet( o.listenIp );   // loopback/dev mode
 	c.mediaHostOk = [this]( const std::string &h ) { unsigned a, b, cc, d; if ( sscanf( h.c_str(), "%u.%u.%u.%u", &a, &b, &cc, &d ) != 4 || a > 255 || b > 255 || cc > 255 || d > 255 ) return false; uint32_t net = subnet16_; return net != 0 && ( ( a << 8 ) | b ) == ( net & 0xFFFF ) && net >> 16 == 1; };   // only the session's own virtual subnet
-	ev.call = [this]( const core::CallEvent &e ) { emit evCall( e ); };
+	ev.net = [this] { emit evNet(); };
+	ev.watch = [this]( const core::WatchEvent &e ) { emit evWatch( Q( e.room ), Q( e.from ), Q( e.body ) ); }; ev.call = [this]( const core::CallEvent &e ) { emit evCall( e ); };
 	ev.cacheChanged = [this]( const std::vector<std::string> &ids ) { for ( auto &i : ids ) emit evTransfer( Q( i ) ); QMetaObject::invokeMethod( this, "cacheChanged", Qt::QueuedConnection ); };   // the cards of evicted files stop claiming they are cached
 	ev.message = [this]( const StoredMsg &m ) { emit evMessage( m ); }; ev.delivery = [this]( const std::string &r, const std::string &i, Deliv ) { emit evDelivery( Q( r ), Q( i ) ); }; ev.rooms = [this] { emit evRooms(); };
 	ev.transfer = [this]( const std::string &i ) { emit evTransfer( Q( i ) ); }; ev.presence = [this]( const std::string &, bool ) { emit evRooms(); }; ev.profile = [this]( const std::string &k ) { emit evProfile( Q( k ) ); };
@@ -36,7 +40,11 @@ NodeBackend::NodeBackend( const NodeBackendOptions &o, QObject *parent ) : ChatB
 			std::string fr = guiServer_.isEmpty() ? std::string() : serviceCall_( "{\"cmd\":\"friends\",\"server\":\"" + guiServer_.toStdString() + "\"}" ), st = serviceCall_( "{\"cmd\":\"status\"}" ); emit evOverlay( QString::fromStdString( fr ), QString::fromStdString( st ), !st.empty() ); } } );
 	set_.bwTotalKBps = qBound( 0, set_.bwTotalKBps, 1000000 ); set_.bwPerFileKBps = qBound( 0, set_.bwPerFileKBps, 1000000 ); set_.maxDownloads = qBound( 1, set_.maxDownloads, 10 );
 	set_.cacheLimitMB = qBound( 100, set_.cacheLimitMB, 200000 );   // corrupted or out-of-range values are clamped, never trusted
-	node_ = std::make_unique<core::Node>( *id_, c, tr_, ev ); node_->SetCacheLimit( quint64( set_.cacheLimitMB ) * 1024ull * 1024ull ); node_->SetBandwidth( int64_t( set_.bwTotalKBps ) * 1000, int64_t( set_.bwPerFileKBps ) * 1000, set_.maxDownloads ); node_->SetCallReconnect( int64_t( set_.callReconnectSec ) * 1000 ); tr_.Start( node_.get() );
+	node_ = std::make_unique<core::Node>( *id_, c, tr_, ev );
+	{ WatchController::Env we; we.bindIp = [this] { return boundIp_; }; we.myName = [this] { return set_.name; }; we.dataDir = [this] { return opt_.dataDir; }; we.nameOf = [this]( const QString &k ) { return nameOf( k ); };
+	  we.roomTitle = [this]( const QString &r ) { for ( auto &x : rooms() ) if ( x.id == r ) return x.title; return QString(); }; we.announce = [this]( const QString &room, const QString &body ) { return node_ ? node_->SendWatch( S( room ), S( body ) ) : 0; };
+	  watch_ = std::make_unique<WatchController>( we, this ); connect( this, &NodeBackend::evWatch, this, [this]( const QString &room, const QString &from, const QString &body ) { if ( watch_ ) watch_->onAnnouncement( room, from, body ); }, Qt::QueuedConnection ); } node_->SetCacheLimit( quint64( set_.cacheLimitMB ) * 1024ull * 1024ull ); node_->SetBandwidth( int64_t( set_.bwTotalKBps ) * 1000, int64_t( set_.bwPerFileKBps ) * 1000, set_.maxDownloads ); node_->SetCallReconnect( int64_t( set_.callReconnectSec ) * 1000 ); tr_.Start( node_.get() );
+	connect( this, &NodeBackend::evNet, this, &ChatBackend::networkChanged, Qt::QueuedConnection );
 	connect( this, &NodeBackend::evMessage, this, &NodeBackend::onMessage, Qt::QueuedConnection ); connect( this, &NodeBackend::evDelivery, this, &NodeBackend::onDelivery, Qt::QueuedConnection ); connect( this, &NodeBackend::evTransfer, this, &NodeBackend::onTransfer, Qt::QueuedConnection );
 	qRegisterMetaType<QStringList>( "QStringList" ); connect( this, &NodeBackend::evSession, this, &NodeBackend::onSession, Qt::QueuedConnection );
 	connect( this, &NodeBackend::evCall, this, &NodeBackend::onCall, Qt::QueuedConnection ); connect( this, &NodeBackend::evShareFormat, this, &NodeBackend::onShareFormat, Qt::QueuedConnection ); connect( this, &NodeBackend::evShareLost, this, &NodeBackend::onShareLost, Qt::QueuedConnection ); connect( this, &NodeBackend::evVideo, this, &NodeBackend::onVideoSignal, Qt::QueuedConnection ); connect( this, &NodeBackend::evPreview, this, &NodeBackend::onPreview, Qt::QueuedConnection ); connect( this, &NodeBackend::evKeyReq, this, &NodeBackend::onKeyReq, Qt::QueuedConnection ); connect( this, &NodeBackend::evSpeaking, this, &NodeBackend::onSpeaking, Qt::QueuedConnection );
@@ -44,25 +52,79 @@ NodeBackend::NodeBackend( const NodeBackendOptions &o, QObject *parent ) : ChatB
 	worker_ = new AudioWorker; worker_->moveToThread( &audioThread_ ); audioThread_.start(); applyAudioEnhancement();
 	connect( worker_, &AudioWorker::level, this, [this]( float db ) { level_ = db; emit inputLevel( db ); }, Qt::QueuedConnection ); connect( worker_, &AudioWorker::micStatus, this, &NodeBackend::onMicStatus, Qt::QueuedConnection ); connect( worker_, &AudioWorker::speakerStatus, this, &NodeBackend::onSpeakerStatus, Qt::QueuedConnection ); connect( worker_, &AudioWorker::devicesChanged, this, &ChatBackend::audioDevicesChanged, Qt::QueuedConnection );
 	connect( this, &NodeBackend::evRooms, this, &NodeBackend::onRooms, Qt::QueuedConnection ); connect( this, &NodeBackend::evProfile, this, &NodeBackend::onProfile, Qt::QueuedConnection );
-	connect( &tick_, &QTimer::timeout, this, [this] { node_->Tick(); } ); tick_.start( 200 ); connect( &flush_, &QTimer::timeout, this, &NodeBackend::flushTransfers ); flush_.start( 200 );
+	connect( &tick_, &QTimer::timeout, this, [this] { node_->Tick(); syncListener(); } ); tick_.start( 200 ); connect( &flush_, &QTimer::timeout, this, &NodeBackend::flushTransfers ); flush_.start( 200 );
 	if ( !set_.pfpPath.isEmpty() ) { std::string e2; node_->SetPicture( S( set_.pfpPath ), e2 ); }
 	if ( o.statusCall ) {   // who is in my GameLink session? asked on a worker thread: the service pipe can be slow and must never freeze the window
 		poll_ = std::thread( [this, call = o.statusCall, ms = o.pollMs] {
-			while ( !stopPoll_ ) { core::SessionInfo si; if ( core::ParseStatus( call(), si ) ) { QStringList ps; for ( auto &p : si.peers ) ps << Q( p ); emit evSession( Q( si.state ), Q( si.vip ), ps ); } for ( int t = 0; t < ms && !stopPoll_; t += 50 ) std::this_thread::sleep_for( std::chrono::milliseconds( 50 ) ); }
+			while ( !stopPoll_ ) { core::SessionInfo si; if ( core::ParseStatus( call(), si ) ) { QStringList ps; for ( auto &p : si.peers ) ps << Q( p ); emit evSession( Q( si.state ), Q( si.vip ), ps, Q( si.adapter ), Q( si.adapterError ) ); } for ( int t = 0; t < ms && !stopPoll_; t += 50 ) std::this_thread::sleep_for( std::chrono::milliseconds( 50 ) ); }
 		} );
 	}
 	ok_ = true;
 }
-NodeBackend::~NodeBackend() { if ( !voiceRoom_.isEmpty() ) endVoice( QString() ); if ( worker_ ) { QMetaObject::invokeMethod( worker_, "shutdown", Qt::BlockingQueuedConnection ); audioThread_.quit(); audioThread_.wait(); delete worker_; worker_ = nullptr; } stopPoll_ = true; if ( ovPoll_.joinable() ) ovPoll_.join(); if ( poll_.joinable() ) poll_.join(); tick_.stop(); flush_.stop(); tr_.Stop(); node_.reset(); }
-void NodeBackend::onSession( const QString &state, const QString &vip, const QStringList &peers ) {
+NodeBackend::~NodeBackend() { if ( !voiceRoom_.isEmpty() ) endVoice( QString() ); if ( worker_ ) { QMetaObject::invokeMethod( worker_, "shutdown", Qt::BlockingQueuedConnection ); audioThread_.quit(); audioThread_.wait(); delete worker_; worker_ = nullptr; } stopPoll_ = true; if ( ovPoll_.joinable() ) ovPoll_.join(); if ( poll_.joinable() ) poll_.join(); tick_.stop(); flush_.stop(); watch_.reset(); tr_.Stop(); node_.reset(); }
+void NodeBackend::onSession( const QString &state, const QString &vip, const QStringList &peers, const QString &adapter, const QString &adapterError ) {
 	session_ = state; if ( !voiceRoom_.isEmpty() && opt_.listenIp.isEmpty() && ( vip.isEmpty() || vip != callIp_ ) ) endVoice( vip.isEmpty() ? "The call ended because the GameLink session ended." : "The call ended because your virtual-LAN address changed." );
-	if ( vip != boundIp_ && opt_.listenIp.isEmpty() ) { setSubnet( vip );   // the chat listens only on the virtual-LAN address, and only while a session exists
-		if ( vip.isEmpty() ) { tr_.StopListening(); boundIp_.clear(); }
-		else { std::string e; if ( tr_.Listen( S( vip ), opt_.chatPort, e ) ) boundIp_ = vip; else { boundIp_.clear(); tr_.StopListening(); emit notice( "Chat could not listen on " + vip + ": " + Q( e ) ); } }
-		emit roomsChanged();
+	if ( opt_.listenIp.isEmpty() ) {   // the chat listens only on the virtual-LAN address, only while a session exists, and only once the adapter really has that address
+		setSubnet( vip );
+		core::ListenTarget t; t.ip = S( vip ); t.port = opt_.chatPort; t.wanted = !vip.isEmpty(); t.adapterUp = adapter.isEmpty() || adapter == "up" || state == "lan";   // "" = an older service that does not report it
+		t.adapterError = S( adapterError ); listener_->SetTarget( t ); syncListener();
 	}
 	if ( vip.isEmpty() ) return; for ( auto &p : peers ) node_->ConnectAddress( S( p + ":" + QString::number( opt_.chatPort ) ) );
 }
+void NodeBackend::syncListener() {   // main thread only. Binds/retries/moves the chat listener; tells the user once per change, never once per poll
+	if ( !listener_ || !opt_.listenIp.isEmpty() ) return;
+	bool changed = listener_->Tick(); QString now = Q( listener_->BoundIp() ); const core::ListenerStatus &st = listener_->Status();
+	if ( changed && st.state != core::ListenState::Idle ) {
+		if ( st.state == core::ListenState::Listening ) { if ( listenNoticeShown_ ) emit notice( Q( core::ListenerSupervisor::Describe( st ) ) ); listenNoticeShown_ = false; }
+		else if ( st.state != core::ListenState::WaitingForAdapter || !st.detail.empty() ) { listenNoticeShown_ = true; emit notice( Q( core::ListenerSupervisor::Describe( st ) ) ); }
+	}
+	if ( now != boundIp_ ) { boundIp_ = now; emit roomsChanged(); if ( watch_ ) watch_->onAddressChanged( now ); }
+}
+// A network room is text in the replicated log; voice, screen sharing and file transfer live in chat groups. The bridge: one chat group per network room, made once with the network's other members, remembered in <data>/net-chats.json.
+QString NodeBackend::networkOpenChat( const QString &netRoom, QString &err ) {
+	if ( !node_ ) { err = "The chat is not running."; return {}; } NetworkInfo n = networkInfo(); if ( !n.active ) { err = "You are not in a network."; return {}; }
+	QString title; for ( auto &r : n.rooms ) if ( r.id == netRoom ) title = r.name; if ( title.isEmpty() ) { err = "That room does not exist."; return {}; }
+	QString path = opt_.dataDir + "/net-chats.json"; QJsonObject map; { QFile f( path ); if ( f.open( QIODevice::ReadOnly ) ) map = QJsonDocument::fromJson( f.readAll() ).object(); } QString key = n.netId + "/" + netRoom;
+	QString have = map.value( key ).toString(); if ( !have.isEmpty() ) for ( auto &r : rooms() ) if ( r.id == have ) return have;
+	QStringList others; for ( auto &m : n.members ) if ( !m.me ) others << m.key; if ( others.size() < 2 ) { err = others.isEmpty() ? "Nobody else is in this network yet." : "Calls, screen sharing and files need at least two other people in the network; use the direct chat with them."; return {}; }
+	QString id = createGroup( title + " (" + n.name + ")", others ); if ( id.isEmpty() ) { err = "The chat could not be created."; return {}; }
+	map[key] = id; QFile f( path ); if ( f.open( QIODevice::WriteOnly | QIODevice::Truncate ) ) f.write( QJsonDocument( map ).toJson( QJsonDocument::Compact ) ); return id;
+}
+// ---- join a server by address: the service asks the server, pins its key after the user confirmed the fingerprint
+static QJsonObject ServiceJson( const core::ServiceCall &call, const QJsonObject &req ) { std::string r = call ? call( QJsonDocument( req ).toJson( QJsonDocument::Compact ).toStdString() ) : std::string(); QJsonObject o = QJsonDocument::fromJson( QByteArray::fromStdString( r ) ).object(); if ( o.isEmpty() ) o["error"] = "GameLink's background service did not answer. Is it running?"; return o; }
+ServerProbe NodeBackend::serverProbe( const QString &address ) {
+	ServerProbe p; QJsonObject o = ServiceJson( serviceCall_, { { "cmd", "vlan_server_probe" }, { "text", address } } ); if ( !o["ok"].toBool() ) { p.error = o["error"].toString(); if ( p.error.isEmpty() ) p.error = "The server could not be checked."; return p; }
+	p.ok = true; p.endpoint = o["endpoint"].toString(); p.caPub = o["caPub"].toString(); p.fingerprint = o["fingerprint"].toString(); p.state = o["state"].toString(); p.note = o["note"].toString(); p.region = o["region"].toString(); p.pinnedFingerprint = o["pinnedFingerprint"].toString(); p.rttMs = o["rttMs"].toInt( -1 ); return p;
+}
+bool NodeBackend::serverTrust( const QString &address, const ServerProbe &p, bool oob, bool replace, QString &err ) {
+	QJsonObject o = ServiceJson( serviceCall_, { { "cmd", replace ? "vlan_server_replace" : "vlan_server_trust" }, { "text", address }, { "caPub", p.caPub }, { "confirm", p.fingerprint }, { "verified", oob } } ); if ( o["ok"].toBool() ) return true; err = o["error"].toString(); return false;
+}
+// ---- the shared network (core/netsync.h)
+static QString RoleText( core::Role r ) { return Q( core::RoleName( r ) ); }
+NetworkInfo NodeBackend::networkInfo() const {
+	NetworkInfo n; if ( !node_ ) return n; core::NetView v = node_->NetInfo(); n.active = v.active; n.waiting = v.waitingForGenesis; n.netId = Q( v.netId ); n.name = Q( v.name ); n.myKey = Q( v.myKey ); n.myRole = RoleText( v.myRole ); n.coordinator = Q( v.coordinator );
+	n.lastSyncMs = v.lastSyncMs; n.events = (int)v.events; n.pending = (int)v.pending;
+	for ( auto &m : v.members ) { NetMember x; x.key = Q( m.key ); x.name = Q( m.name ); x.role = RoleText( m.role ); x.addr = Q( m.addr ); x.online = m.online; x.me = m.me; x.coordinator = m.coordinator; n.members.push_back( x ); if ( m.coordinator ) n.coordinatorName = x.name; }
+	for ( auto &r : v.rooms ) { NetRoom x; x.id = Q( r.id ); x.name = Q( r.name ); x.desc = Q( r.desc ); auto u = v.unread.find( r.id ); x.unread = u == v.unread.end() ? 0 : u->second; n.rooms.push_back( x ); }
+	for ( auto &r : v.joinRequests ) { NetJoinReq x; x.key = Q( r.key ); x.name = Q( r.name ); x.addr = Q( r.addr ); n.requests.push_back( x ); }
+	for ( auto &e : v.endpoints ) n.endpoints << Q( e ); for ( auto &e : v.equivocators ) n.equivocators << Q( e ); return n;
+}
+QList<NetMsg> NodeBackend::networkMessages( const QString &roomId ) const {
+	QList<NetMsg> out; if ( !node_ ) return out; core::NetView v = node_->NetInfo(); std::map<std::string, std::string> names; for ( auto &m : v.members ) names[m.key] = m.name;
+	for ( auto &m : node_->NetMessages( S( roomId ) ) ) { NetMsg x; x.id = Q( m.id ); x.authorKey = Q( m.author ); auto it = names.find( m.author ); x.authorName = it != names.end() ? Q( it->second ) : x.authorKey.left( 8 ); x.text = Q( m.text ); x.time = QDateTime::fromMSecsSinceEpoch( m.ts ); out.push_back( x ); }
+	return out;
+}
+static bool RoleFrom( const QString &s, core::Role &r ) { return core::ParseRole( S( s ), r ); }
+bool NodeBackend::networkCreate( const QString &name, QString &err ) { std::string e; bool ok = node_ && node_->NetCreate( S( name ), e ); if ( !ok ) err = Q( e ); return ok; }
+bool NodeBackend::networkJoin( const QString &id, QString &err ) { std::string e; bool ok = node_ && node_->NetJoin( S( id.trimmed() ), e ); if ( !ok ) err = Q( e ); return ok; }
+void NodeBackend::networkLeave() { if ( node_ ) node_->NetLeave(); }
+bool NodeBackend::networkApprove( const QString &key, const QString &role, QString &err ) { core::Role r; std::string e; if ( !RoleFrom( role, r ) ) { err = "Unknown role."; return false; } bool ok = node_ && node_->NetApprove( S( key ), r, e ); if ( !ok ) err = Q( e ); return ok; }
+bool NodeBackend::networkReject( const QString &key ) { return node_ && node_->NetReject( S( key ) ); }
+bool NodeBackend::networkRemove( const QString &key, QString &err ) { std::string e; bool ok = node_ && node_->NetRemove( S( key ), e ); if ( !ok ) err = Q( e ); return ok; }
+bool NodeBackend::networkSetRole( const QString &key, const QString &role, QString &err ) { core::Role r; std::string e; if ( !RoleFrom( role, r ) ) { err = "Unknown role."; return false; } bool ok = node_ && node_->NetSetRole( S( key ), r, e ); if ( !ok ) err = Q( e ); return ok; }
+bool NodeBackend::networkCreateRoom( const QString &name, const QString &desc, QString &roomId, QString &err ) { std::string e, id; bool ok = node_ && node_->NetCreateRoom( S( name ), S( desc ), false, id, e ); if ( ok ) roomId = Q( id ); else err = Q( e ); return ok; }
+void NodeBackend::networkMarkRead( const QString &roomId ) { std::string e; if ( node_ ) node_->NetMarkRead( S( roomId ), e ); }
+bool NodeBackend::networkSend( const QString &roomId, const QString &text, QString &err ) { std::string e, id; bool ok = node_ && node_->NetSend( S( roomId ), S( text ), id, e ); if ( !ok ) err = Q( e ); return ok; }
 QString NodeBackend::myKey() const { return id_ ? Q( id_->PublicHex() ) : QString(); }
 // 0 = never retry; 1..4 s would drop a person on every short network hiccup, so they are raised to the 5 s minimum; the top is 5 minutes (a call never retries forever)
 static int normalizeReconnect( int s ) { return s <= 0 ? 0 : qBound( 5, s, 300 ); }

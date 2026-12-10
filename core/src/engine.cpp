@@ -52,7 +52,8 @@ bool Engine::Host( const std::vector<std::string> &servers, std::string &code, s
 	if ( o_.onEvent ) for ( auto &p : probes ) o_.onEvent( "SERVER " + p.hostPort + ( p.reachable ? " " + std::to_string( p.rttMs ) + "ms" : " unreachable" ) );
 	vlan::SessionConfig sc; sc.router = o_.router; sc.isHost = true; sc.onEvent = o_.onEvent; sc.password = o_.password; sc.requireApproval = o_.requireApproval;
 	s_ = std::make_unique<vlan::Session>( t_, io_, sc );   // before Transport::Start (installs callbacks)
-	if ( !StartTransport( probes[0].hostPort, "", err ) ) { s_.reset(); return false; }
+	std::string pin; if ( o_.serverPin && !o_.serverPin( probes[0].hostPort, pin, err ) ) { s_.reset(); return false; }
+	if ( !StartTransport( probes[0].hostPort, pin, err ) ) { s_.reset(); return false; }
 	if ( !s_->Start( err ) ) { t_.Stop(); s_.reset(); return false; }
 	Invite iv; iv.servers = o_.advertiseServers.empty() ? servers : o_.advertiseServers;   // all of them: each joiner picks the fastest one reachable from THEIR location
 	auto unhex = [&]( const std::string &h, uint8_t *o, size_t n ) { for ( size_t i = 0; i < n; i++ ) { unsigned v = 0; sscanf( h.substr( i * 2, 2 ).c_str(), "%2x", &v ); o[i] = (uint8_t)v; } };

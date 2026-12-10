@@ -24,8 +24,8 @@ std::shared_ptr<media::VoiceEngine> AudioWorker::engine() { QMutexLocker l( &mu_
 // THIS WRITES WHAT YOU SAY AND HEAR TO DISK. It is off unless the variable is set, and the file is never uploaded or referenced anywhere else. Header: "GLAD1\n", then records of
 // 1 byte type + 960 little-endian int16 samples.
 void AudioWorker::dumpFrame( char type, const int16_t *pcm ) {
-	static const QString dir = qEnvironmentVariable( "GL_AUDIO_DUMP" ); if( dir.isEmpty() ) return;
-	if( !dump_ ) { QDir().mkpath( dir ); dump_ = new QFile( dir + "/audio-" + QDateTime::currentDateTime().toString( "yyyyMMdd-HHmmss" ) + ".glad", this ); if( !dump_->open( QIODevice::WriteOnly ) ) { delete dump_; dump_ = nullptr; return; } dump_->write( "GLAD1\n", 6 ); }
+	static const QString dir = qEnvironmentVariable( "GL_AUDIO_DUMP" ); if ( dir.isEmpty() ) return;
+	if ( !dump_ ) { QDir().mkpath( dir ); dump_ = new QFile( dir + "/audio-" + QDateTime::currentDateTime().toString( "yyyyMMdd-HHmmss" ) + ".glad", this ); if ( !dump_->open( QIODevice::WriteOnly ) ) { delete dump_; dump_ = nullptr; return; } dump_->write( "GLAD1\n", 6 ); }
 	dump_->write( &type, 1 ); dump_->write( reinterpret_cast<const char *>( pcm ), (qint64)kFrameSamples * 2 );   // x86 and ARM Windows are little-endian
 }
 void AudioWorker::setEnhancement( const media::EnhanceConfig &c ) { QMutexLocker l( &mu_ ); enhWant_ = c; enhDirty_ = true; if( eng_ ) eng_->SetLowCpu( c.lowCpu ); }

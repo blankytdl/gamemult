@@ -1,11 +1,12 @@
 #include <gl/builtin_host.h>
 #include <gl/firewall.h>
 #include <gl/netaddr.h>
+#include <algorithm>
 
 namespace gl::svc {
 static std::string Trim( const std::string &s ) { size_t a = s.find_first_not_of( " \t\r\n" ), b = s.find_last_not_of( " \t\r\n" ); return a == std::string::npos ? "" : s.substr( a, b - a + 1 ); }
 
-bool BuiltinHost::Start( const std::string &publicHostIn, bool useUpnp, BuiltinHostResult &out, std::string &err ) {
+bool BuiltinHost::Start( const std::string &publicHostIn, bool useUpnp, BuiltinHostResult &out, std::string &err, const std::vector<std::string> &vlanIps ) {
 	Stop(); out = BuiltinHostResult();
 	if ( o_.serverExe.empty() ) { err = "the built-in server (gamelink-server.exe) is not installed"; return false; }
 	if ( !o_.spawn ) { err = "the built-in server cannot be started on this system"; return false; }
@@ -33,7 +34,10 @@ bool BuiltinHost::Start( const std::string &publicHostIn, bool useUpnp, BuiltinH
 	}
 	std::vector<std::string> lan = o_.localIPv4s ? o_.localIPv4s() : std::vector<std::string>();
 	if ( upnp_ && !upnp_->LocalIp().empty() ) lan.push_back( upnp_->LocalIp() );   // BuildAdvert drops loopback and duplicates
-	Advert a = BuildAdvert( publicHost, ip, lan, o_.ports );
+	std::vector<std::string> vlan, vlanSkipped;   // never advertise an address this PC does not have (adapter still starting, IP changed, typo): the host would hand friends a dead address
+	for ( auto &v : vlanIps ) { if ( std::find( lan.begin(), lan.end(), v ) != lan.end() ) vlan.push_back( v ); else vlanSkipped.push_back( v ); }
+	Advert a = BuildAdvert( publicHost, ip, lan, o_.ports, vlan );
+	for ( auto &v : vlanSkipped ) a.warnings.push_back( "The virtual-network address " + v + " is not assigned to this PC right now (is the VPN connected?), so it was not given to your friends." );
 	if ( a.inviteServers.empty() ) { err = "GameLink could not find a network address to give your friends. Connect this PC to a network and try again."; Stop(); return false; }
 	if ( !mapWarning.empty() ) a.warnings.push_back( mapWarning );
 

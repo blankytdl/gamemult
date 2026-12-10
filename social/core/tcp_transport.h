@@ -6,9 +6,14 @@
 #include <map>
 #include <thread>
 namespace gl::social::core {
+// Why a listen attempt failed. The chat needs the difference: "that address is not on this PC (yet)" is a wait-and-retry condition
+// (the Wintun adapter is still being configured), "the port is taken" is a different problem with a different message.
+enum class ListenStatus { Ok, BadAddress, AddressNotAvailable, PortInUse, AccessDenied, Other };
+struct ListenResult { ListenStatus status = ListenStatus::Other; int osError = 0; std::string message; bool ok() const { return status == ListenStatus::Ok; } };   // osError: WSAGetLastError() / errno
 class TcpTransport : public Transport {
 public:
 	TcpTransport(); ~TcpTransport() override;
+	ListenResult ListenEx( const std::string &ip, int port );               // classified failure + OS error code; on success replaces any previous listener (the old one is closed only after the new one is bound)
 	bool Listen( const std::string &ip, int port, std::string &err );      // port 0 = pick one; use Port() afterwards. 127.0.0.1 in tests, the virtual-LAN address in the app. Can be called again to move to another address.
 	void StopListening();                                                  // no inbound connections (outgoing and existing links keep working)
 	bool Listening() const { return listen_ != -1; }

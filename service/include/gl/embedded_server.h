@@ -29,7 +29,11 @@ struct Advert {
 };
 // publicHost: IPv4 literal or DNS name the host typed ("" = none); publicIp: the IPv4 known for it (UPnP / resolved) or "".
 // lanIps: this PC's IPv4 addresses (any; unusable ones are filtered out).
-Advert BuildAdvert( const std::string &publicHost, const std::string &publicIp, const std::vector<std::string> &lanIps, const ServerPorts &p );
+// vlanIps (External VLAN): addresses of the virtual-network adapter the host chose (ZeroTier, Packet Raft, Hotshare, Radmin, Hamachi, ...). The caller must already have
+// checked that each one is assigned to this PC. They are advertised FIRST and EVEN IF they look "public" (Hamachi 25.x and Radmin 26.x do), they are not limited by the
+// 3-address LAN cap, when the host has no public address the relay address becomes the first of them (a home-LAN address means nothing to a player in another home), and the "no public address" warnings
+// (which are about the internet, not about the VPN) are not raised. Empty = behaviour unchanged.
+Advert BuildAdvert( const std::string &publicHost, const std::string &publicIp, const std::vector<std::string> &lanIps, const ServerPorts &p, const std::vector<std::string> &vlanIps = {} );
 std::vector<std::string> BuildServerArgv( const std::string &exe, const ServerPorts &p, const Advert &a );
 std::vector<PortMap> ServerPortMaps( const ServerPorts &p );   // what the router has to forward
 bool ValidPublicHost( const std::string &h );                  // IPv4 literal or DNS name, no port/path/space

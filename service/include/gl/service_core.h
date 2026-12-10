@@ -34,7 +34,9 @@
 #pragma once
 #include <gl/compat_manage.h>
 #include <gl/endpoints.h>
+#include <gl/extvlan.h>
 #include <gl/netdiag.h>
+#include <gl/serverid.h>
 #include <gl/builtin_host.h>
 #include <gl/engine.h>
 #include <gl/json.h>
@@ -96,8 +98,16 @@ struct ServiceOptions {
 	IdentityProtector secretProtector;                      // Windows: DPAPI wrap/unwrap (same as the identity key); without it secrets are NOT stored
 	bool allowPlainSecrets = false;                         // explicit opt-in to store secrets unprotected (never the default)
 	ep::Probes endpointProbes;                              // empty = ep::DefaultProbes() (plain HTTP reachability); the Windows shell adds the TLS pin probe
+	// --- External VLAN (use ZeroTier / Packet Raft / Hotshare / Radmin / Hamachi / any IPv4 adapter as the network path) ---
+	std::string vlanFile;                                   // saved virtual networks and recent peers; empty = not stored
+	std::string trustedServersFile;                         // servers whose GameLink CA key the user confirmed (by fingerprint); empty = <vlanFile's folder>/trusted-servers.json, or none when vlanFile is empty too
+	bool requireTrustedServers = false;                     // true: hosting on a remote server is refused until its fingerprint was confirmed. false (default, as before): an unconfirmed server is used, with a warning
+	gl::HttpGetFn serverGet;                                // default: a plain GET (tests inject answers)
+	std::function<std::vector<vlan::AdapterAddr>()> vlanAdapters;   // default: vlan::ListAdapters() (tests inject a simulated PC)
+	vlan::ConnectFn vlanConnect;                            // default: vlan::TcpConnect (tests inject outcomes)
 	std::function<std::vector<std::string>()> localAddresses;   // dotted IPv4 of the adapters that are up (Windows: GetAdaptersAddresses); empty = that check is skipped
-	std::function<bool( int port )> canBindUdp; int mediaPort = 0;   // optional media-port check
+	std::function<bool( const std::string &ip )> canBindUdp;     // default: gl::CanBindUdp (a UDP socket on the virtual-LAN address)
+	std::function<bool( const ep::Endpoint &e, int64_t &serverTimeMs, std::string &err )> serverClock;   // default: the HTTP Date header of the server (plain-http server/relay endpoints)
 };
 
 class ServiceCore {
@@ -109,7 +119,7 @@ public:
 private:
 	std::string DoHost( const Json &req ); std::string DoJoin( const Json &req ); std::string DoLeave(); std::string DoStatus(); std::string DoEvents( const Json &req ); std::string DoProfiles();
 	std::string DoDecide( const Json &req, int what ); std::string DoGames(); std::string DoAddGame( const Json &req, bool add ); std::string DoDiag( const Json &req );
-	std::string DoCompat( const std::string &cmd, const Json &req ); std::string DoEndpoint( const std::string &cmd, const Json &req ); std::string DoNet( const std::string &cmd, const Json &req );
+	std::string DoCompat( const std::string &cmd, const Json &req ); std::string DoEndpoint( const std::string &cmd, const Json &req ); std::string DoNet( const std::string &cmd, const Json &req ); std::string DoServerTrust( const std::string &cmd, const Json &req ); std::string DoVlan( const std::string &cmd, const Json &req );
 	void InitManage(); void ManageLog( const std::string &op, const std::string &subject, bool ok, const std::string &detail ); diag::Env MakeDiagEnv();
 	std::string DoFriends( const std::string &cmd, const Json &req ); std::string ServerCall( const Json &req, const char *method, const std::string &path, const std::string &body, std::string &outBody, int &status );
 	void AddChatRule(); void DropChatRule();
@@ -124,7 +134,7 @@ private:
 	void TeardownLocked();
 
 	ServiceOptions o_;
-	std::unique_ptr<compat::OpLog> opLog_; std::unique_ptr<compat::CompatDb> compatDb_; std::unique_ptr<ep::ProtectedSecretStore> secrets_; std::unique_ptr<ep::EndpointStore> eps_; std::mutex manageMu_;   // WIP13
+	std::unique_ptr<compat::OpLog> opLog_; std::unique_ptr<compat::CompatDb> compatDb_; std::unique_ptr<ep::ProtectedSecretStore> secrets_; std::unique_ptr<ep::EndpointStore> eps_; std::unique_ptr<vlan::VlanStore> vlanStore_; std::mutex vlanMu_; std::mutex manageMu_;   // WIP13
 	std::map<std::string, vlan::Profile> profiles_;
 	LazyAdapter lazy_;
 	std::mutex cmdMu_;                      // serialises host/join/leave
@@ -141,7 +151,7 @@ private:
 	struct ActiveGame { std::string dir, exe, rule; bool swapped = false; } game_;   // under stateMu_
 	std::string joinState_; std::set<std::string> pendingReq_;  // under stateMu_
 	std::unique_ptr<BuiltinHost> builtin_;                      // cmdMu_
-	std::vector<std::string> hostWarnings_; std::string serverRule_, chatRule_; bool builtinOn_ = false;   // under stateMu_
+	std::unique_ptr<TrustedServers> trusted_; std::mutex trustedMu_; std::vector<std::string> hostWarnings_; std::string serverRule_, chatRule_; bool builtinOn_ = false;   // under stateMu_
 	std::vector<std::string> userGames_; std::string lastServer_;
 	std::mutex pMu_; std::condition_variable pCv_; std::string pServer_, pName_, pStatus_, pGame_, pInvite_; std::thread presence_; bool pStop_ = false;
 };

@@ -12,6 +12,7 @@
 using namespace gl;
 static std::mutex g_mu; static std::vector<std::string> g_calls;
 static std::string g_status = "{\"ok\":true,\"state\":\"idle\",\"vip\":\"\",\"adapter\":\"none\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null}";
+static std::string g_vready = "[]";
 static std::string g_friends = "{\"friends\":[],\"incoming\":[],\"outgoing\":[]}", g_lan = "[]";
 static const std::string K( char c ) { return std::string( 64, c ); }
 static std::string Handle( const std::string &line ) {
@@ -19,7 +20,8 @@ static std::string Handle( const std::string &line ) {
 	if ( c == "_state" ) { std::lock_guard<std::mutex> g( g_mu ); g_status = r.str( "json" ); return "{\"ok\":true}"; }
 	if ( c == "_friends" ) { std::lock_guard<std::mutex> g( g_mu ); g_friends = r.str( "json" ); return "{\"ok\":true}"; }
 	if ( c == "_lan" ) { std::lock_guard<std::mutex> g( g_mu ); g_lan = r.str( "json" ); return "{\"ok\":true}"; }
-	if ( c == "_reset" ) { std::lock_guard<std::mutex> g( g_mu ); g_calls.clear(); g_status = "{\"ok\":true,\"state\":\"idle\",\"vip\":\"\",\"adapter\":\"none\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null}"; g_friends = "{\"friends\":[],\"incoming\":[],\"outgoing\":[]}"; g_lan = "[]"; return "{\"ok\":true}"; }
+	if ( c == "_reset" ) { std::lock_guard<std::mutex> g( g_mu ); g_calls.clear(); g_vready = "[]"; g_status = "{\"ok\":true,\"state\":\"idle\",\"vip\":\"\",\"adapter\":\"none\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null}"; g_friends = "{\"friends\":[],\"incoming\":[],\"outgoing\":[]}"; g_lan = "[]"; return "{\"ok\":true}"; }
+	if ( c == "_vready" ) { std::lock_guard<std::mutex> g( g_mu ); g_vready = r.str( "json" ); return "{\"ok\":true}"; }
 	if ( c == "_calls" ) { std::lock_guard<std::mutex> g( g_mu ); std::string o = "{\"ok\":true,\"calls\":["; for ( size_t i = 0; i < g_calls.size(); i++ ) o += ( i ? "," : "" ) + std::string( "\"" ) + JsonEscape( g_calls[i] ) + "\""; return o + "]}"; }
 	{ std::lock_guard<std::mutex> g( g_mu ); g_calls.push_back( line ); }
 	if ( c == "status" ) { std::lock_guard<std::mutex> g( g_mu ); return g_status; }
@@ -37,6 +39,11 @@ static std::string Handle( const std::string &line ) {
 	if ( c == "leave" ) { std::lock_guard<std::mutex> g( g_mu ); g_status = "{\"ok\":true,\"state\":\"idle\",\"vip\":\"\",\"adapter\":\"none\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null}"; return "{\"ok\":true}"; }
 	if ( c == "friends" ) { std::lock_guard<std::mutex> g( g_mu ); return "{\"ok\":true,\"data\":" + g_friends + "}"; }
 	if ( c == "lan_list" ) { std::lock_guard<std::mutex> g( g_mu ); return "{\"ok\":true,\"sessions\":" + g_lan + "}"; }
+	// External VLAN
+	if ( c == "vlan_adapters" ) return "{\"ok\":true,\"default\":\"ZeroTier One [fake]\",\"adapters\":[{\"name\":\"ZeroTier One [fake]\",\"description\":\"ZeroTier Virtual Port\",\"ip\":\"10.147.17.5\",\"prefix\":24,\"provider\":\"ZeroTier\",\"status\":\"connected\",\"class\":\"known\",\"recommended\":true,\"note\":\"\"},{\"name\":\"Hotshare\",\"description\":\"Hotshare Adapter\",\"ip\":\"10.5.0.1\",\"prefix\":24,\"provider\":\"Hotshare\",\"status\":\"disconnected\",\"class\":\"known\",\"recommended\":false,\"note\":\"\"}]}";
+	if ( c == "vlan_networks" ) return "{\"ok\":true,\"store\":{\"v\":1,\"networks\":[{\"id\":\"net-1\",\"name\":\"Friday LAN\",\"adapter\":\"ZeroTier One [fake]\",\"provider\":\"ZeroTier\",\"invite\":\"GL1-SAVED\",\"servers\":[\"10.147.17.5:47620\"],\"lastUsed\":1,\"auto\":true}],\"peers\":[{\"key\":\"" + K( 'b' ) + "\",\"ip\":\"10.147.17.50\",\"port\":47620,\"name\":\"Bob\",\"seen\":1}]}}";
+	if ( c == "vlan_test" ) return "{\"ok\":true,\"steps\":[{\"id\":\"adapter\",\"title\":\"Adapter\",\"level\":\"ok\",\"detail\":\"connected\"},{\"id\":\"tcp\",\"title\":\"Connection to the server\",\"level\":\"ok\",\"detail\":\"Connected in 12 ms\"},{\"id\":\"udp\",\"title\":\"UDP path\",\"level\":\"info\",\"detail\":\"Not verified by this test.\"}],\"verdict\":\"The TCP connection works. Voice, screen sharing and game traffic use UDP, which this test cannot check.\"}";
+	if ( c == "vlan_ready" ) { std::lock_guard<std::mutex> g( g_mu ); return "{\"ok\":true,\"networks\":" + g_vready + "}"; }
 	if ( c == "diag" ) return "{\"ok\":true,\"servers\":[{\"server\":\"relay.example.ir:8443\",\"reachable\":true,\"minMs\":40,\"avgMs\":55,\"maxMs\":80,\"jitterMs\":9,\"lossPercent\":0},{\"server\":\"bad:1\",\"reachable\":false,\"minMs\":0,\"avgMs\":0,\"maxMs\":0,\"jitterMs\":0,\"lossPercent\":100}]}";
 	return "{\"ok\":true}";
 }

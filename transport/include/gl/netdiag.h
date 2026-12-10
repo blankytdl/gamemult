@@ -16,11 +16,11 @@ struct Env {
 	std::function<bool( const std::string &name )> firewallRuleExists;
 	std::function<bool( const std::string &name, std::string &err )> addFirewallRule;      // the platform layer binds program path and the virtual-LAN range
 	std::function<bool( const std::string &name, std::string &err )> removeFirewallRule;
-	std::function<bool( int port )> canBindUdp;                                     // can this process listen on the media port right now
+	std::function<std::string()> virtualIp;                                         // this PC's virtual-LAN address while in a session ("" = none)
+	std::function<bool( const std::string &ip )> canBindUdp;                        // can a UDP socket be opened on that address (voice and screen share need exactly that)
 	std::function<bool( const ep::Endpoint &e, int64_t &serverTimeMs, std::string &err )> serverClock;   // server time in ms since epoch (HTTP Date or API), for clock-skew
 	std::function<int64_t()> nowMs;
 	std::function<void( const std::string &op, const std::string &subject, bool ok, const std::string &detail )> log;   // optional: the operation log
-	int mediaPort = 0;
 };
 enum class Status { Ok, Warn, Fail, Skipped };
 const char *StatusName( Status s );

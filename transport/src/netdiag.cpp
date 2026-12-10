@@ -36,8 +36,8 @@ std::vector<Finding> RunChecks( const Env &env, const std::vector<ep::Endpoint> 
 		add( "session", "Virtual network", ad ? Status::Ok : Status::Fail, ad ? "The GameLink adapter is present." : "A session is active but the GameLink network adapter was not found." );
 		if ( env.firewallRuleExists ) { bool has = env.firewallRuleExists( kChatRule ); add( "firewall", "Windows Firewall rule for chat, voice and screen share", has ? Status::Ok : Status::Warn, has ? "The rule is present." : "The rule that lets friends on the virtual network reach chat, voice and screen share is missing, so those may not connect.", has ? "" : "firewall-chat" ); }
 	}
-	// 4. media port
-	if ( env.canBindUdp && env.mediaPort > 0 ) { bool ok = env.canBindUdp( env.mediaPort ); add( "udp-port", "Voice and screen-share port", ok ? Status::Ok : Status::Fail, ok ? "UDP port " + std::to_string( env.mediaPort ) + " is free." : "UDP port " + std::to_string( env.mediaPort ) + " is used by another program. Close it, or restart GameLink." ); }
+	// 4. voice and screen share open a UDP socket on the virtual-LAN address (the port is chosen at random each time, so there is no fixed port to test)
+	if ( session && env.canBindUdp && env.virtualIp ) { std::string ip = env.virtualIp(); if ( !ip.empty() ) { bool ok = env.canBindUdp( ip ); add( "udp-port", "Voice and screen-share socket", ok ? Status::Ok : Status::Fail, ok ? "A UDP socket can be opened on " + ip + "." : "A UDP socket could not be opened on " + ip + ". Check that the GameLink adapter is up, and that no security program blocks GameLink." ); } }
 	// 5. servers
 	bool clockDone = false;
 	for ( auto &e : endpoints ) {

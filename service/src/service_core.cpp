@@ -146,6 +146,10 @@ bool ServiceCore::SetupEngine( const Json &req, std::string &err ) {
 	eo.password = req.str( "password" ); if ( eo.password.size() > 64 ) { err = "password too long (64 characters at most)"; return false; }
 	std::string pid = req.str( "profile" );
 	if ( !pid.empty() ) { auto it = profiles_.find( pid ); if ( it == profiles_.end() ) { err = "unknown game profile"; return false; } eo.router.profile = &it->second; }
+	eo.serverPin = [this]( const std::string &hp, std::string &pin, std::string &perr ) -> bool {   // a confirmed server is pinned; an unknown one is used with a warning (or refused if the operator asked for that)
+		std::string warn; bool ok; { std::lock_guard<std::mutex> g( trustedMu_ ); ok = ResolveServerPin( trusted_.get(), o_.requireTrustedServers, hp, pin, perr, warn ); }
+		if ( ok && !warn.empty() ) { std::lock_guard<std::mutex> sg( stateMu_ ); hostWarnings_.push_back( warn ); } return ok;
+	};
 	mtu_ = eo.router.mtu; prefix_ = eo.router.prefix; network_ = eo.router.network; AddChatRule();
 	{ std::lock_guard<std::mutex> g( stateMu_ ); joinState_.clear(); pendingReq_.clear(); }
 	eo.onEvent = [this]( const std::string &e ) { OnEvent( e ); };
@@ -171,7 +175,13 @@ bool ServiceCore::StartBuiltin( const Json &req, std::vector<std::string> &serve
 	if ( !builtin_ ) builtin_ = std::make_unique<BuiltinHost>( o_.builtinHost );
 	bool useUpnp = true; if ( auto *u = req.get( "upnp" ) ) if ( u->type == Json::Bool ) useUpnp = u->b;
 	std::string pub = req.str( "publicHost" ); if ( pub.size() > 200 ) { err = "the public address is too long"; return false; }
-	BuiltinHostResult res; if ( !builtin_->Start( pub, useUpnp, res, err ) ) return false;
+	std::vector<std::string> vlanIps;   // External VLAN: the GUI names the adapter; the service looks the address up NOW and refuses to host on a dead one (BuiltinHost checks it again)
+	if ( std::string va = req.str( "vlanAdapter" ); !va.empty() ) {
+		auto raw = o_.vlanAdapters ? o_.vlanAdapters() : vlan::ListAdapters(); auto list = vlan::DetectAdapters( raw ); const vlan::VlanAdapter *ad = vlan::FindAdapterFor( list, va, "" ); std::string why;
+		if ( !ad ) { err = "The virtual network adapter \"" + va + "\" was not found. Is your VPN app running and connected?"; return false; }
+		vlanIps = vlan::HostAddressesFor( ad, why ); if ( vlanIps.empty() ) { err = why; return false; }
+	}
+	BuiltinHostResult res; if ( !builtin_->Start( pub, useUpnp, res, err, vlanIps ) ) return false;
 	servers = res.servers; engine_->SetAdvertiseServers( res.inviteServers );
 	{ std::lock_guard<std::mutex> g( stateMu_ ); hostWarnings_ = res.warnings; serverRule_ = res.firewallRule; builtinOn_ = true; }
 	SaveState();   // a crash from here on is cleaned up at the next start (RecoverFromState)
@@ -211,6 +221,7 @@ std::string ServiceCore::DoJoin( const Json &req ) {
 	{ std::lock_guard<std::mutex> g( stateMu_ ); if ( state_ != "idle" ) return Err( "already in a session" ); state_ = "starting"; }
 	std::string invite = req.str( "invite" ), err;
 	if ( invite.empty() || invite.size() > 4096 ) err = "missing or oversized invite";
+	else if ( std::string extra = req.str( "extraServer" ); !extra.empty() && !vlan::AddServerToInvite( invite, extra, (int64_t)std::chrono::duration_cast<std::chrono::seconds>( std::chrono::system_clock::now().time_since_epoch() ).count(), invite, err ) ) {}   // External VLAN: try the typed address first
 	else if ( SetupEngine( req, err ) && PrepareGame( req, err ) ) { gen_++; if ( engine_->Join( invite, err ) ) { std::lock_guard<std::mutex> g( stateMu_ ); state_ = "joined"; return Ok(); } }
 	TeardownLocked(); return Err( err );
 }
@@ -375,6 +386,7 @@ std::string ServiceCore::Handle( const std::string &line ) {
 		if ( cmd.rfind( "compat_", 0 ) == 0 ) return DoCompat( cmd, req );
 		if ( cmd.rfind( "endpoint_", 0 ) == 0 ) return DoEndpoint( cmd, req );
 		if ( cmd.rfind( "net_", 0 ) == 0 ) return DoNet( cmd, req );
+		if ( cmd.rfind( "vlan_", 0 ) == 0 ) return DoVlan( cmd, req );
 		if ( cmd == "identity" ) return Ok( "\"key\":" + Q( identity_.PublicHex() ) );
 		if ( cmd == "presence" || cmd == "friends" || cmd == "friend_add" || cmd == "friend_remove" ) return DoFriends( cmd, req );
 		return Err( "unknown command" );
@@ -395,6 +407,9 @@ void ServiceCore::InitManage() {
 	if ( !o_.compatDbFile.empty() ) { compatDb_.reset( new compat::CompatDb( o_.compatDbFile ) ); if ( !compatDb_->Load() && o_.log ) o_.log( "compat database was damaged and was set aside" ); }
 	if ( !o_.secretsFile.empty() ) secrets_.reset( new ep::ProtectedSecretStore( o_.secretsFile, o_.secretProtector, o_.allowPlainSecrets ) );
 	if ( !o_.endpointsFile.empty() ) { eps_.reset( new ep::EndpointStore( o_.endpointsFile, secrets_.get() ) ); if ( !eps_->Load() && o_.log ) o_.log( "endpoint list had problems (" + std::to_string( eps_->Skipped() ) + " entries skipped)" ); }
+	{ std::string tf = o_.trustedServersFile; if ( tf.empty() && !o_.vlanFile.empty() ) { auto sl = o_.vlanFile.find_last_of( "/\\" ); tf = ( sl == std::string::npos ? std::string() : o_.vlanFile.substr( 0, sl + 1 ) ) + "trusted-servers.json"; }
+		if ( !tf.empty() ) { trusted_.reset( new TrustedServers( tf ) ); if ( !trusted_->Load() && o_.log ) o_.log( "the trusted servers file could not be read; starting empty (the old file was kept with a .bad ending)" ); } }
+	if ( !o_.vlanFile.empty() ) { vlanStore_.reset( new vlan::VlanStore( o_.vlanFile ) ); if ( !vlanStore_->Load() && o_.log ) o_.log( "the saved virtual networks could not be read; starting empty (the old file was kept with a .bad ending)" ); }
 }
 void ServiceCore::ManageLog( const std::string &op, const std::string &subject, bool ok, const std::string &detail ) {
 	if ( !opLog_ ) return; compat::LogEntry e; e.at = NowMs(); e.op = op; e.subject = subject; e.ok = ok; e.detail = detail; opLog_->Append( e );   // never called with a secret value
@@ -462,7 +477,14 @@ std::string ServiceCore::DoEndpoint( const std::string &cmd, const Json &req ) {
 }
 
 diag::Env ServiceCore::MakeDiagEnv() {
-	diag::Env e; e.mediaPort = o_.mediaPort; e.localIPv4 = o_.localAddresses; e.canBindUdp = o_.canBindUdp; e.nowMs = [] { return NowMs(); };
+	diag::Env e; e.localIPv4 = o_.localAddresses; e.nowMs = [] { return NowMs(); };
+	e.virtualIp = [this] { std::lock_guard<std::mutex> g( stateMu_ ); return vip_; };
+	e.canBindUdp = o_.canBindUdp ? o_.canBindUdp : std::function<bool( const std::string & )>( []( const std::string &ip ) { return CanBindUdp( ip, 0 ); } );
+	e.serverClock = o_.serverClock ? o_.serverClock : std::function<bool( const ep::Endpoint &, int64_t &, std::string & )>( []( const ep::Endpoint &ep, int64_t &t, std::string &err ) {
+		std::string host; int port = 0; if ( !ep::SplitHostPort( ep.address, host, port ) ) { err = "not a host:port address"; return false; }
+		HttpResponse r = HttpRequest( "GET", host, port, "/", "", {}, 3000 ); long long ms = 0;
+		if ( r.status <= 0 ) { err = r.error.empty() ? "no answer" : r.error; return false; } if ( !ParseHttpDate( r.date, ms ) ) { err = "the server did not send a usable Date header"; return false; }
+		t = ms; return true; } );
 	e.inSession = [this] { std::lock_guard<std::mutex> g( stateMu_ ); return state_ != "idle" && state_ != "leaving"; };
 	e.virtualAdapterPresent = [this] { std::lock_guard<std::mutex> g( stateMu_ ); return adapterState_ == "up"; };
 	e.firewallRuleExists = [this]( const std::string &name ) { if ( !o_.runNetsh ) return false; std::string out; return o_.runNetsh( { "netsh", "advfirewall", "firewall", "show", "rule", "name=" + name }, out ); };
@@ -485,6 +507,69 @@ std::string ServiceCore::DoNet( const std::string &cmd, const Json &req ) {
 	if ( o_.repairJournalFile.empty() ) return Err( "repairs are not configured" ); diag::RepairSession rs( env, o_.repairJournalFile ); std::string err, id = req.str( "id" );
 	if ( cmd == "net_repair" ) { if ( !rs.Apply( id, JBool( req, "consent", false ), err ) ) return Err( err ); return Ok(); }   // consent defaults to false: nothing happens unless the UI sent true
 	if ( cmd == "net_undo" ) { if ( !rs.Undo( id, err ) ) return Err( err ); return Ok(); }
+	return Err( "unknown command" );
+}
+// ======================= External VLAN commands =======================
+// vlan_adapters {includeOther?}            -> detected virtual adapters (best first) and the suggested default
+// vlan_parse {text, port?}                 -> validates a manually typed VLAN address (ip or ip:port) in plain language
+// vlan_test {ip, port?, adapter?}          -> step by step connection test from the chosen adapter (TCP only: UDP is reported as not verified)
+// vlan_networks                            -> saved networks + recent peers
+// vlan_network_save / vlan_network_remove  -> manage saved networks;  vlan_peer_note -> remember a peer by player key
+// vlan_ready                               -> which saved networks have their adapter connected right now (the GUI rejoins those automatically)
+// vlan_server_probe {text}                        -> asks the server at that address for its CA key; returns its fingerprint and whether it is new / trusted / a MISMATCH. Changes nothing.
+// vlan_server_trust {text, caPub, confirm, label?, verified?} -> pins that key, only if `confirm` is the fingerprint the user was shown AND the server still presents that exact key right now
+// vlan_server_replace {text, caPub, confirm}       -> the operator changed the key: pins the new one (same checks; the old pin is only replaced by an explicit command)
+// vlan_server_forget {text} / vlan_servers         -> remove a pin / list pins
+std::string ServiceCore::DoServerTrust( const std::string &cmd, const Json &req ) {
+	if ( !trusted_ ) return Err( "trusted servers are not configured" ); std::string err, host, ep; int port = 0;
+	if ( cmd == "vlan_servers" ) { std::lock_guard<std::mutex> g( trustedMu_ ); return Ok( "\"store\":" + trusted_->ToJson() ); }
+	if ( !TrustedServers::NormalizeEndpoint( req.str( "text" ), int( req.num( "port", vlan::kDefaultServerPort ) ), host, port, ep, err ) ) return Err( err );
+	if ( cmd == "vlan_server_forget" ) { std::lock_guard<std::mutex> g( trustedMu_ ); if ( !trusted_->Forget( ep ) ) return Err( "that server is not trusted" ); trusted_->Save( err ); ManageLog( "server-forget", ep, true, "" ); return Ok(); }
+	ServerIdentity id; if ( !FetchServerIdentity( host, port, 4000, id, err, o_.serverGet ? o_.serverGet : DefaultHttpGet() ) ) return Err( err );   // blocking network call, made without any lock
+	std::lock_guard<std::mutex> g( trustedMu_ );
+	if ( cmd == "vlan_server_probe" ) {
+		TrustState st = trusted_->Check( ep, id.caPubHex ); const TrustedServer *t = trusted_->Find( ep );
+		return Ok( "\"endpoint\":" + Q( ep ) + ",\"caPub\":" + Q( id.caPubHex ) + ",\"fingerprint\":" + Q( id.fingerprint ) + ",\"region\":" + Q( id.region ) + ",\"rttMs\":" + std::to_string( id.rttMs ) + ",\"state\":" + Q( st == TrustState::Trusted ? "trusted" : st == TrustState::Mismatch ? "mismatch" : "new" ) +
+			( t ? ",\"pinnedFingerprint\":" + Q( t->fingerprint ) : std::string() ) + ",\"note\":" + Q( st == TrustState::Mismatch ? "WARNING: this address now presents a DIFFERENT key than the one you trusted. Do not continue unless its operator told you the key changed." : st == TrustState::Unknown ? "First contact: compare this fingerprint with the one the server's operator gave you (not through this network) before trusting it." : "Matches the key you trusted." ) );
+	}
+	std::string ca = req.str( "caPub" ), confirm = req.str( "confirm" ); if ( ca != id.caPubHex ) return Err( "The server no longer presents the key you were shown. Nothing was trusted; probe it again." );
+	bool ok = cmd == "vlan_server_replace" ? trusted_->Replace( ep, ca, confirm, NowMs(), err ) : trusted_->Trust( ep, ca, confirm, req.str( "label" ), id.region, JBool( req, "verified", false ), NowMs(), err );
+	if ( !ok ) return Err( err ); if ( !trusted_->Save( err ) ) return Err( err ); ManageLog( cmd == "vlan_server_replace" ? "server-replace" : "server-trust", ep, true, id.fingerprint ); return Ok( "\"endpoint\":" + Q( ep ) + ",\"fingerprint\":" + Q( id.fingerprint ) );
+}
+std::string ServiceCore::DoVlan( const std::string &cmd, const Json &req ) {
+	std::lock_guard<std::mutex> g( vlanMu_ ); std::string err;
+	auto adapters = [&]( bool other ) { vlan::DetectOptions o; o.includeOther = other; { std::lock_guard<std::mutex> sg( stateMu_ ); if ( !vip_.empty() ) o.ownIps.push_back( vip_ ); } return vlan::DetectAdapters( o_.vlanAdapters ? o_.vlanAdapters() : vlan::ListAdapters(), o ); };
+	if ( cmd == "vlan_adapters" ) { auto l = adapters( JBool( req, "includeOther", false ) ); std::string def; for ( auto &a : l ) if ( a.recommended ) { def = a.name; break; } return Ok( "\"adapters\":" + vlan::AdaptersToJson( l ) + ",\"default\":" + Q( def ) ); }
+	if ( cmd == "vlan_parse" ) { vlan::VlanEndpoint e; int dp = int( req.num( "port", vlan::kDefaultServerPort ) ); if ( !vlan::ParseVlanEndpoint( req.str( "text" ), dp, e, err ) ) return Err( err ); return Ok( "\"ip\":" + Q( e.ip ) + ",\"port\":" + std::to_string( e.port ) ); }
+	if ( cmd == "vlan_test" ) {
+		vlan::DiagInput in; in.targetIp = req.str( "ip" ); in.targetPort = int( req.num( "port", vlan::kDefaultServerPort ) );
+		if ( std::string text = req.str( "text" ); !text.empty() ) { vlan::VlanEndpoint e; if ( !vlan::ParseVlanEndpoint( text, in.targetPort, e, err ) ) return Err( err ); in.targetIp = e.ip; in.targetPort = e.port; }   // "ip" or "ip:port" as typed; the port field is the default
+		in.adapterName = req.str( "adapter" ); in.timeoutMs = std::max( 500, std::min( 10000, int( req.num( "timeoutMs", 3000 ) ) ) );
+		vlan::DetectOptions all; all.includeOther = true; { std::lock_guard<std::mutex> sg( stateMu_ ); if ( !vip_.empty() ) { all.ownIps.push_back( vip_ ); } } auto raw = o_.vlanAdapters ? o_.vlanAdapters() : vlan::ListAdapters(); in.adapters = vlan::DetectAdapters( raw, all ); for ( auto &a : raw ) in.localIps.push_back( a.ip );
+		vlan::ConnectFn conn = o_.vlanConnect ? o_.vlanConnect : vlan::ConnectFn( []( const std::string &ip, int port, int to, const std::string &src ) { return vlan::TcpConnect( ip, port, to, src ); } );
+		auto steps = vlan::DiagnoseConnection( in, conn ); return Ok( "\"steps\":" + vlan::StepsToJson( steps ) + ",\"verdict\":" + Q( vlan::Verdict( steps ) ) );
+	}
+	if ( cmd == "vlan_server_probe" || cmd == "vlan_server_trust" || cmd == "vlan_server_replace" || cmd == "vlan_server_forget" || cmd == "vlan_servers" ) return DoServerTrust( cmd, req );
+	if ( !vlanStore_ ) return Err( "saved networks are not configured" );
+	if ( cmd == "vlan_networks" ) return Ok( "\"store\":" + vlanStore_->ToJson() );
+	if ( cmd == "vlan_network_save" ) {
+		vlan::SavedNetwork n; n.id = req.str( "id" ); n.name = req.str( "name" ); n.adapterName = req.str( "adapter" ); n.provider = req.str( "provider" ); n.invite = req.str( "invite" ); n.autoReconnect = JBool( req, "auto", true ); n.lastUsedMs = NowMs();
+		if ( auto *s = req.get( "servers" ) ) if ( s->type == Json::Arr ) for ( auto &e : s->a ) if ( e.type == Json::Str ) n.servers.push_back( e.s );
+		if ( n.id.empty() && !n.invite.empty() ) {   // "save this network" from an invite: the network id, a default name and the server list come from the invite itself
+			Invite iv; int64_t nowS = (int64_t)std::chrono::duration_cast<std::chrono::seconds>( std::chrono::system_clock::now().time_since_epoch() ).count(); if ( !DecodeInvite( n.invite, nowS, iv, err ) ) return Err( err );
+			static const char *hx = "0123456789abcdef"; std::string h; for ( auto b : iv.network ) { h += hx[b >> 4]; h += hx[b & 15]; } n.id = "net-" + h; if ( n.name.empty() ) n.name = "Network " + h.substr( 0, 6 );
+			if ( n.servers.empty() ) for ( auto &sv : iv.servers ) { vlan::VlanEndpoint e; std::string er; if ( vlan::ParseVlanEndpoint( sv, vlan::kDefaultServerPort, e, er ) ) n.servers.push_back( sv ); }   // host names in the invite are skipped: this list is for addresses
+		}
+		if ( !vlanStore_->PutNetwork( n, err ) || !vlanStore_->Save( err ) ) return Err( err ); return Ok();
+	}
+	if ( cmd == "vlan_network_remove" ) { if ( !vlanStore_->RemoveNetwork( req.str( "id" ) ) ) return Err( "no such network" ); vlanStore_->Save( err ); return Ok(); }
+	if ( cmd == "vlan_peer_note" ) { vlanStore_->NotePeer( req.str( "key" ), req.str( "ip" ), int( req.num( "port", vlan::kDefaultServerPort ) ), req.str( "name" ), NowMs() ); vlanStore_->Save( err ); return Ok(); }
+	if ( cmd == "vlan_ready" ) {
+		auto l = adapters( false ); std::string out = "\"networks\":["; bool first = true;
+		for ( auto &n : vlanStore_->Networks() ) { if ( !n.autoReconnect ) continue; const vlan::VlanAdapter *a = vlan::FindAdapterFor( l, n.adapterName, n.provider ); if ( !a || !a->recommended ) continue;   // matched by adapter NAME/provider: the VPN address may have changed since last time
+			out += ( first ? "" : "," ) + std::string( "{\"id\":" ) + Q( n.id ) + ",\"name\":" + Q( n.name ) + ",\"adapter\":" + Q( a->name ) + ",\"ip\":" + Q( a->ip ) + ",\"invite\":" + Q( n.invite ) + "}"; first = false; }
+		return Ok( out + "]" );
+	}
 	return Err( "unknown command" );
 }
 }

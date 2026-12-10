@@ -26,6 +26,17 @@ struct Room {
 	QString id, title; bool group = false; QList<Member> members; QPixmap pfp; QString lastText; QDateTime lastTime; int unread = 0; bool voiceActive = false, voiceJoined = false; int voiceCount = 0; QStringList voiceIds;   // voiceIds: member ids currently in this room's call (for the nested "In voice" row)
 	bool online = false;                                             // 1:1 chats: is the other person online
 };
+// The shared network (members, rooms and chat that every participating PC keeps a signed copy of; core/netsync.h). Plain data for the Network window.
+struct NetMember { QString key, name, role, addr; bool online = false, me = false, coordinator = false; };
+struct NetRoom { QString id, name, desc; int unread = 0; };
+struct NetJoinReq { QString key, name, addr; };
+struct NetMsg { QString id, authorKey, authorName, text; QDateTime time; };
+struct NetworkInfo {
+	bool active = false, waiting = false; QString netId, name, myRole, myKey, coordinator, coordinatorName; qint64 lastSyncMs = 0; int events = 0, pending = 0;   // lastSyncMs: ms since 1970 of the last change received or made; 0 = never
+	QList<NetMember> members; QList<NetRoom> rooms; QList<NetJoinReq> requests; QStringList endpoints, equivocators;
+};
+// A server asked who it is (GET /v1/info). Nothing here is trusted until the user confirms the fingerprint.
+struct ServerProbe { bool ok = false; QString error, endpoint, caPub, fingerprint, state, note, region, pinnedFingerprint; int rttMs = -1; };   // state: "new" | "trusted" | "mismatch"
 struct CacheUsage { qint64 totalBytes = 0, completeBytes = 0, partialBytes = 0, limitBytes = 0; int partialItems = 0; };
 struct CacheResult { bool ok = true; qint64 freedBytes = 0, remainingBytes = 0; int removed = 0, failed = 0, keptInUse = 0, keptPartial = 0; QString note; QStringList errors; };   // ok = nothing failed
 struct AudioDeviceInfo { QString id, name; bool isDefault = false; };      // id: the stable device identifier (hex), name: what the user sees

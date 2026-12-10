@@ -49,3 +49,6 @@ Squiggle (the second zip) is a C#/.NET/Avalonia LAN messenger that finds people 
 2. **Screen share**: capture (Qt 6.5+ `QScreenCapture` or DXGI), encode at the chosen resolution/fps, send to everyone in the call.
 3. **Embedding in the main window**: new "Chat" tab in the Win32 window that hosts `gamelink-chat.exe` (child window via `--embed <hwnd>`), falling back to its own window.
 4. Cache limit / "Clear cache" in Settings; Windows build of the Qt app and the core; real-hardware tests (everything so far ran on Linux; the Windows service/pipe/firewall code is only syntax-checked with MinGW).
+
+## Watch together
+The chat header has a screen button: start a Syncplay-compatible room for this chat, members get an invitation card, join, and their mpv / mpv.net / AnimePlayer / VLC players stay in step. See [WATCH-TOGETHER.md](WATCH-TOGETHER.md).

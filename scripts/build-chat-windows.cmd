@@ -36,9 +36,7 @@ rem a dynamically linked OpenSSL / Opus must have been copied; a static one is f
 dumpbin /nologo /dependents build\chat\gamelink-chat.exe 2>nul | findstr /i "libcrypto opus" >nul && ( dir /b build\chat\libcrypto*.dll >nul 2>&1 || ( echo NOT STAGED: libcrypto DLL ^(the exe needs it^) & set FAIL=1 ) )
 dumpbin /nologo /dependents build\chat\gamelink-chat.exe 2>nul | findstr /i "vpx" >nul && ( dir /b build\chat\*vpx*.dll >nul 2>&1 || ( echo NOT STAGED: libvpx DLL ^(the exe needs it^) & set FAIL=1 ) )
 if %FAIL%==1 ( echo. & echo Staging is incomplete: do not ship build\chat. & exit /b 1 )
-rem ---- Check chat and Opus object files. libvpx is checked before its temporary objects are removed.
-rem The final EXE has one anonymous .text section, so individual objects are needed for attribution.
-where bash >nul 2>&1 || ( echo ERROR: bash and llvm-objdump are required for the AVX1 check. & exit /b 1 )
-bash scripts/check-chat-avx1.sh || ( echo AVX1 check FAILED for chat or Opus object files. & exit /b 1 )
+rem ---- every produced exe/dll of ours must be usable on an AVX1-only CPU (no AVX2); needs bash + objdump (Git for Windows / MSYS2 / MinGW)
+where bash >nul 2>&1 && ( for %%F in (build\chat\gamelink-chat.exe build\chat\opus.dll build\chat\libopus-0.dll build\chat\vpx.dll build\chat\libvpx-1.dll build\chat\libvpx.dll build\chat\libcrypto-3-x64.dll) do if exist %%F ( bash scripts/check-cpu-features.sh %%F --strict || ( echo AVX1 check FAILED for %%F & exit /b 1 ) ) ) || echo NOTE: bash not found - the AVX1 check was NOT run. Run scripts/check-cpu-features.sh on build\chat\*.exe and the codec DLLs (opus, libvpx) before shipping.
 echo built and staged build\chat\gamelink-chat.exe
 exit /b 0

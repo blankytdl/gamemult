@@ -23,13 +23,13 @@ struct Tmp { fs::path d; Tmp() { std::mt19937_64 g( std::random_device{}() ); d 
 static int64_t g_now = 1'700'000'000'000;
 struct Peer : Sink {
 	std::string name, addr, dir; Identity id; MemHub &hub; std::unique_ptr<MemTransport> tr; std::unique_ptr<Node> node;
-	std::vector<StoredMsg> got; std::vector<std::pair<std::string, Deliv>> deliveries; std::vector<std::pair<std::string, bool>> presence; std::vector<std::string> transfers, profiles; int roomsEvents = 0; std::vector<CallEvent> calls;
+	std::vector<StoredMsg> got; std::vector<std::pair<std::string, Deliv>> deliveries; std::vector<std::pair<std::string, bool>> presence; std::vector<std::string> transfers, profiles; int roomsEvents = 0, netEvents = 0; std::vector<CallEvent> calls; std::vector<WatchEvent> watches;
 	~Peer() override { hub.Detach( this ); }
 	Peer( MemHub &h, const std::string &n, const std::string &dataDir, bool freshId = true ) : name( n ), addr( n ), dir( dataDir ), hub( h ) { if ( freshId ) id.CreateEphemeral(); }
 	void Start() {
 		tr = std::make_unique<MemTransport>( hub, this ); NodeConfig c; c.dataDir = dir; c.name = name; c.now = [] { return g_now; }; c.mediaHostOk = []( const std::string &h ) { return h.rfind( "10.77.", 0 ) == 0 || h.rfind( "127.0.0.", 0 ) == 0; }; NodeEvents ev;
-		ev.message = [this]( const StoredMsg &m ) { if ( !m.outgoing ) got.push_back( m ); }; ev.delivery = [this]( const std::string &, const std::string &id, Deliv d ) { deliveries.push_back( { id, d } ); }; ev.rooms = [this] { roomsEvents++; };
-		ev.transfer = [this]( const std::string &id ) { transfers.push_back( id ); }; ev.presence = [this]( const std::string &k, bool on ) { presence.push_back( { k, on } ); }; ev.profile = [this]( const std::string &k ) { profiles.push_back( k ); }; ev.call = [this]( const CallEvent &e ) { calls.push_back( e ); };
+		ev.message = [this]( const StoredMsg &m ) { if ( !m.outgoing ) got.push_back( m ); }; ev.delivery = [this]( const std::string &, const std::string &id, Deliv d ) { deliveries.push_back( { id, d } ); }; ev.rooms = [this] { roomsEvents++; }; ev.net = [this] { netEvents++; };
+		ev.transfer = [this]( const std::string &id ) { transfers.push_back( id ); }; ev.presence = [this]( const std::string &k, bool on ) { presence.push_back( { k, on } ); }; ev.profile = [this]( const std::string &k ) { profiles.push_back( k ); }; ev.watch = [this]( const WatchEvent &e ) { watches.push_back( e ); }; ev.call = [this]( const CallEvent &e ) { calls.push_back( e ); };
 		node = std::make_unique<Node>( id, c, *tr, ev ); hub.Register( addr, this );
 	}
 	void Stop() { hub.CutAll( this ); hub.Run(); node.reset(); tr.reset(); hub.SetUp( addr, false ); }

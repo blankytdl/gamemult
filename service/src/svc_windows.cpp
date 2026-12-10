@@ -29,6 +29,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <winhttp.h>
+#include <wincrypt.h>
 
 using namespace gl;
 static const wchar_t *kServiceName = L"GameLinkSvc";
@@ -36,24 +38,9 @@ static const wchar_t *kPipeName = L"\\\\.\\pipe\\GameLinkControl";
 static const size_t kMaxRequest = 64 * 1024;
 static const int kMaxClients = 8;
 
-// Avoid MSVC's wide-character search helpers here: the CRT implementation can
-// emit AVX2 instructions even when this target is built for AVX1-era CPUs.
-static size_t LastPathSeparator( const std::wstring &value ) {
-	for ( size_t i = value.size(); i > 0; --i ) {
-		wchar_t c = value[i - 1];
-		if ( c == L'\\' || c == L'/' ) return i - 1;
-	}
-	return std::wstring::npos;
-}
-static bool NeedsQuotes( const std::wstring &value ) {
-	for ( wchar_t c : value )
-		if ( c == L' ' || c == L'\t' || c == L'"' ) return true;
-	return false;
-}
-
 static std::string Narrow( const std::wstring &w ) { if ( w.empty() ) return ""; int n = WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr ); std::string s( n, 0 ); WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr ); return s; }
 
-static std::wstring ExeDir() { wchar_t p[MAX_PATH * 2]; DWORD n = GetModuleFileNameW( nullptr, p, (DWORD)( sizeof( p ) / sizeof( p[0] ) ) ); std::wstring s( p, n ); size_t i = LastPathSeparator( s ); return i == std::wstring::npos ? L"." : s.substr( 0, i ); }
+static std::wstring ExeDir() { wchar_t p[MAX_PATH * 2]; DWORD n = GetModuleFileNameW( nullptr, p, (DWORD)( sizeof( p ) / sizeof( p[0] ) ) ); std::wstring s( p, n ); size_t i = s.find_last_of( L"\\/" ); return i == std::wstring::npos ? L"." : s.substr( 0, i ); }
 
 // ---- data directory (identity + log), readable only by SYSTEM and Administrators ----
 static std::wstring DataDir() {
@@ -120,7 +107,7 @@ static thread_local HANDLE tlsClientPipe = nullptr;
 static std::wstring Widen( const std::string &s ) { if ( s.empty() ) return L""; int n = MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0 ); std::wstring w( n, 0 ); MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n ); return w; }
 // CommandLineToArgvW-compatible quoting (the arguments are ports and host:port, but the exe path may contain spaces).
 static std::wstring QuoteArg( const std::wstring &a ) {
-	if ( !a.empty() && !NeedsQuotes( a ) ) return a;
+	if ( !a.empty() && a.find_first_of( L" \t\"" ) == std::wstring::npos ) return a;
 	std::wstring o = L"\""; size_t bs = 0;
 	for ( wchar_t c : a ) { if ( c == L'\\' ) { bs++; continue; } if ( c == L'"' ) { o.append( bs * 2 + 1, L'\\' ); o += c; } else { o.append( bs, L'\\' ); o += c; } bs = 0; }
 	o.append( bs * 2, L'\\' ); return o + L"\"";
@@ -152,7 +139,7 @@ static std::unique_ptr<svc::ChildProcess> SpawnServer( const std::vector<std::st
 	bool dup = DuplicateTokenEx( imp, TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary, &primary ) != 0; CloseHandle( imp );
 	if ( !dup ) { err = "cannot prepare the server's token"; return nullptr; }
 	std::wstring exe = Widen( argv[0] ), cmd = QuoteArg( exe ); for ( size_t i = 1; i < argv.size(); i++ ) cmd += L" " + QuoteArg( Widen( argv[i] ) );
-	std::wstring dir = exe.substr( 0, LastPathSeparator( exe ) );
+	std::wstring dir = exe.substr( 0, exe.find_last_of( L"\\/" ) );
 	auto child = std::make_unique<JobChild>();
 	child->job = CreateJobObjectW( nullptr, nullptr ); if ( !child->job ) { CloseHandle( primary ); err = "cannot create the server's job object"; return nullptr; }
 	JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -272,14 +259,43 @@ static std::vector<std::string> LocalAddresses() {
 		for ( auto *u = a->FirstUnicastAddress; u; u = u->Next ) { if ( !u->Address.lpSockaddr || u->Address.lpSockaddr->sa_family != AF_INET ) continue; char b[64]; auto *sin = (sockaddr_in *)u->Address.lpSockaddr; if ( inet_ntop( AF_INET, &sin->sin_addr, b, sizeof b ) ) out.push_back( b ); } }
 	return out;
 }
+// TLS probe for the endpoint manager: connects with WinHTTP and returns the SHA-256 of the server certificate's public key (SPKI), lowercase hex, the same value a pin holds.
+// First try: normal validation. If Windows does not trust the certificate (self-signed, unknown CA) it retries once ignoring chain errors ONLY to read the key, and reports that in `err`
+// on success so the person sees "not trusted by Windows" next to the key. Nothing but "HEAD /" is sent. Not run on Windows (written without it).
+static bool WinTlsPin( const std::string &host, int port, std::string &pinHex, std::string &err ) {
+	std::wstring whost( host.begin(), host.end() );   // host names were validated as ASCII by ep::Validate
+	HINTERNET ses = WinHttpOpen( L"GameLink/endpoint-check", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0 ); if ( !ses ) { err = "WinHTTP is not available"; return false; }
+	WinHttpSetTimeouts( ses, 3000, 3000, 3000, 3000 ); bool ok = false, untrusted = false; err.clear();
+	for ( int attempt = 0; attempt < 2 && !ok; ++attempt ) {
+		HINTERNET con = WinHttpConnect( ses, whost.c_str(), (INTERNET_PORT)port, 0 ); if ( !con ) { err = "could not connect"; break; }
+		HINTERNET req = WinHttpOpenRequest( con, L"HEAD", L"/", nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE );
+		if ( req ) {
+			if ( attempt == 1 ) { DWORD fl = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID | SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE; WinHttpSetOption( req, WINHTTP_OPTION_SECURITY_FLAGS, &fl, sizeof fl ); }
+			BOOL sent = WinHttpSendRequest( req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0 );
+			if ( sent ) {   // the certificate is available as soon as the handshake is done; the HTTP answer itself does not matter
+				PCCERT_CONTEXT ctx = nullptr; DWORD n = sizeof ctx;
+				if ( WinHttpQueryOption( req, WINHTTP_OPTION_SERVER_CERT_CONTEXT, &ctx, &n ) && ctx ) {
+					BYTE *enc = nullptr; DWORD len = 0;
+					if ( CryptEncodeObjectEx( X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, &ctx->pCertInfo->SubjectPublicKeyInfo, CRYPT_ENCODE_ALLOC_FLAG, nullptr, &enc, &len ) && enc ) { pinHex = Sha256Hex( std::string( (const char *)enc, len ) ); LocalFree( enc ); ok = true; untrusted = attempt == 1; }
+					CertFreeCertificateContext( ctx );
+				}
+			} else if ( GetLastError() != ERROR_WINHTTP_SECURE_FAILURE && attempt == 0 ) err = "the server did not answer";
+		} else err = "could not open the request";
+		if ( req ) WinHttpCloseHandle( req ); WinHttpCloseHandle( con );
+		if ( !ok && attempt == 0 && !err.empty() ) break;   // a failure that is not a certificate problem does not deserve a second try
+	}
+	WinHttpCloseHandle( ses );
+	if ( ok ) err = untrusted ? "this certificate is not trusted by Windows" : ""; else if ( err.empty() ) err = "no certificate could be read";
+	return ok;
+}
 static HANDLE gStopEvent = nullptr;
 static int RunService() {
 	std::wstring dd = DataDir(); gLogPath = dd + L"\\service.log";
 	Identity::SetProtector( { DpapiWrap, DpapiUnwrap } );   // before the identity file is first read
 	svc::ServiceOptions o; o.identityPath = Narrow( dd + L"\\identity.key" ); o.profilesPath = Narrow( ExeDir() + L"\\profiles\\games.json" );
 	o.openAdapter = OpenWintun; o.log = []( const std::string &s ) { Log( s ); };
-	o.compatDbFile = Narrow( dd + L"\\compat-db.json" ); o.opLogFile = Narrow( dd + L"\\operations.jsonl" ); o.endpointsFile = Narrow( dd + L"\\endpoints.json" ); o.secretsFile = Narrow( dd + L"\\secrets.json" ); o.repairJournalFile = Narrow( dd + L"\\repairs.json" );
-	o.secretProtector = { DpapiWrap, DpapiUnwrap }; o.localAddresses = LocalAddresses;   // secrets are DPAPI-wrapped like the identity key; allowPlainSecrets stays false
+	o.compatDbFile = Narrow( dd + L"\\compat-db.json" ); o.opLogFile = Narrow( dd + L"\\operations.jsonl" ); o.endpointsFile = Narrow( dd + L"\\endpoints.json" ); o.vlanFile = Narrow( dd + L"\\vlan-networks.json" ); o.secretsFile = Narrow( dd + L"\\secrets.json" ); o.repairJournalFile = Narrow( dd + L"\\repairs.json" );
+	o.secretProtector = { DpapiWrap, DpapiUnwrap }; o.localAddresses = LocalAddresses; o.endpointProbes = ep::DefaultProbes(); o.endpointProbes.tlsPin = WinTlsPin;   // secrets are DPAPI-wrapped like the identity key; allowPlainSecrets stays false
 	o.gbeDir = Narrow( ExeDir() + L"\\gbe" ); o.stateFile = Narrow( dd + L"\\active-game.json" ); o.userGamesFile = Narrow( dd + L"\\games.json" ); o.steamRoots = FindSteamRoots;
 	o.runNetsh = []( const std::vector<std::string> &argv, std::string &out ) { return firewall::RunNetsh( argv, out ); };
 	o.beginCaller = [] { return tlsClientPipe && ImpersonateNamedPipeClient( tlsClientPipe ); }; o.endCaller = [] { RevertToSelf(); };

@@ -13,6 +13,7 @@
 #include <atomic>
 #include <list>
 #include "media/mediacrypto.h"
+#include "netsync.h"
 #include <functional>
 #include <map>
 #include <memory>
@@ -31,6 +32,7 @@ public:
 bool ManifestFromJson2( const std::string &json, Manifest &m, std::string &err );   // manifest from its JSON text
 struct MediaPeer { std::string key, host; int port = 0; uint16_t myIdx = 0, theirIdx = 0; std::string sendKey, recvKey; };   // everything the UDP engine needs for one remote participant
 struct CallEvent { enum Kind { Changed, PeerKeyed, PeerLost, PeerLeft, Left, ShareChanged, KeyframeRequested } kind = Changed; std::string room, peer, reason; MediaPeer media; };
+struct WatchEvent { std::string room, from, body; };   // a room member announced or closed a watch-together session (body: the signed JSON text, validated; never stored)
 struct ShareState { bool on = false, paused = false; int w = 0, h = 0, fps = 0; };   // what a participant announces about their screen share (w/h/fps = what is really being sent)
 struct CallParticipant { std::string key; bool me = false, connected = false, muted = false, deafened = false; ShareState share; };
 struct CallInfo { bool known = false, joined = false; std::string room; std::vector<CallParticipant> participants; };
@@ -42,6 +44,8 @@ struct NodeEvents {   // called after the Node's lock is released; they may call
 	std::function<void( const std::string &key, bool online )> presence;
 	std::function<void( const std::string &key )> profile;                               // a contact's name or picture changed
 	std::function<void( const std::vector<std::string> &manifestIds )> cacheChanged;     // cached files were evicted / cleared: cards for these manifests must stop claiming they are cached
+	std::function<void( const WatchEvent & )> watch;                                     // an invitation to watch together (or its end) from a member of one of our chats
+	std::function<void()> net;                                                           // the shared network changed: members, rooms, messages, coordinator or join requests
 	std::function<void( const CallEvent & )> call;                                       // call roster / key / connection changes (never activates a microphone by itself)
 };
 struct NodeConfig {
@@ -96,8 +100,17 @@ public:
 	CacheReport ClearCache( bool includePartial = false );                     // completed cached downloads (and, if asked, paused partial ones); active transfers and profile pictures stay
 	CacheReport EnforceCache();                                               // also called automatically after downloads complete and periodically
 	void TouchCached( const std::string &manifestId );                         // opened / previewed: counts as use
+	// ---- the shared network (netlog.h / netsync.h): members, rooms and chat that EVERY participating PC keeps a signed copy of; nobody has to stay online.
+	bool NetCreate( const std::string &name, std::string &err );                 // this PC creates a network and is its owner (not a server)
+	bool NetJoin( const std::string &netId, std::string &err );                  // ask the members of that network (reachable on the virtual LAN or the external VLAN) to add this PC
+	void NetLeave();                                                             // forget the network on this PC (the others keep their copies)
+	NetView NetInfo(); std::vector<ChatMsg> NetMessages( const std::string &room );
+	bool NetApprove( const std::string &key, Role role, std::string &err ); bool NetReject( const std::string &key ); bool NetRemove( const std::string &key, std::string &err ); bool NetSetRole( const std::string &key, Role role, std::string &err );
+	bool NetMarkRead( const std::string &room, std::string &err );
+	bool NetCreateRoom( const std::string &name, const std::string &desc, bool guestsMayPost, std::string &roomId, std::string &err ); bool NetSend( const std::string &room, const std::string &text, std::string &msgId, std::string &err );
 	// ---- voice calls (signalling only). Joining sends signed envelopes to the room's members; keys are agreed per pair with ephemeral X25519.
 	void SetMediaEndpoint( const std::string &host, int port );          // where OUR UDP socket listens (the virtual-LAN address); port 0 = no media possible
+	int SendWatch( const std::string &room, const std::string &bodyJson );   // signs and sends a watch-together announcement to the online members of the room; returns how many it reached (0 = nobody online)
 	bool JoinCall( const std::string &room, std::string &err );          // the user's accept / start; one call at a time
 	void LeaveCall();                                                  // explicit leave, session end or app close: tells everyone and forgets every key
 	std::string CallRoom();                                            // "" when not in a call
@@ -129,6 +142,7 @@ private:
 	struct CallRec { std::string room; bool me = false; uint16_t myIdx = 0; uint64_t ctr = 0; std::map<std::string, CPeer> peers; };
 	void OnRoomPic( Link &l, const Envelope &e, const Json &body ); void SendRoomPic( const std::string &room, const std::string &key ); void RegisterRoomPic( const std::string &room, const std::string &from, const Manifest &m, int64_t ver ); void SendRoomPicsTo( const std::string &key );
 	uint64_t NextCtr( CallRec &r ) { r.ctr = std::max<uint64_t>( r.ctr + 1, (uint64_t)Now() ); return r.ctr; }   // monotonic across leave/rejoin (and across restarts: seeded from the clock)
+	void OnWatch( Link &l, const Envelope &e, const Json &body ); std::map<std::string, double> watchCtr_; std::map<std::string, std::string> openWatch_; void ResendWatchTo( const std::string &key );   // openWatch_: our own announcement per room while a session is open, handed to members whose link comes up later   // per sender: the newest announcement counter seen (replays are ignored)
 	void OnCall( Link &l, const Envelope &e, const Json &body ); void SendCallJoin( CallRec &r, CPeer &p, bool re ); bool KeyCallPeer( CallRec &r, CPeer &p ); void CallLinkLost( const std::string &key ); void CallLinkBack( const std::string &key ); void TickCalls();
 	void DropCallPeer( const std::string &room, const std::string &key, const char *reason ); void EmitCall( CallEvent ev ); void LeaveCallLocked(); static std::string CallId( const std::string &room );
 	std::set<std::string> CacheProtected(); void AfterEviction( const CacheReport &r ); int64_t lastCacheCheck_ = 0, lastMetaFlush_ = 0; void TickCache();
@@ -139,6 +153,7 @@ private:
 	void ProcessDeferred(); void StartQueued(); void FinishQueued(); uint64_t UploadItem( const std::string &id ); uint64_t DownloadItem( const std::string &id, bool create, bool active );
 	TransferQueue q_{ [this] { return Now(); }, 3 }; std::map<std::string, uint64_t> dlItem_, ulItem_; std::map<uint64_t, std::string> itemFile_; std::list<Deferred> deferred_;
 	std::set<std::pair<std::string, std::string>> resumeAsk_; int64_t perTransferBps_ = 0, lastQClean_ = 0; std::atomic<int64_t> rtBytes_{ 0 };
+	std::unique_ptr<NetSync> net_; void InitNet(); void OnNet( Link &l, const Envelope &e, const Json &body );   // node_net.cpp
 	std::string myPfpJson_; std::set<std::string> fetchingPfp_, selfAddrs_; std::map<std::string, std::set<std::string>> roomAnnounce_;   // key -> group rooms that member has not been told about yet
 };
 }

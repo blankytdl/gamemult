@@ -1,0 +1,7 @@
+Watch together (social/core/watch/) implements the Syncplay protocol and sync rules in C++ and embeds Syncplay's VLC interface script.
+
+  Syncplay  https://syncplay.pl   Copyright (c) Syncplay contributors   Apache License 2.0 (syncplay-LICENSE.txt)
+
+  - social/core/watch/resources/syncplay.lua  is Syncplay's VLC interface script, unmodified (embedded as syncplay_lua.inc, written to the user's VLC
+    "lua/intf" folder when VLC is started from GameLink).
+  - The rest of social/core/watch/ is a C++ port of syncplay/client.py, server.py, protocols.py and constants.py (timings, thresholds, message formats).

@@ -3,6 +3,7 @@
 #include <gl/compat.h>
 #include <gl/invite.h>
 #include <gl/service_core.h>
+#include <gl/serverid.h>
 #include "hosting_fakes.h"
 #include <chrono>
 #include <fstream>
@@ -149,5 +150,96 @@ int main() {
 		svc::ServiceCore core( r.Opts() ); Json h = Parse( core.Handle( std::string( R"({"cmd":"host","game":")" ) + game.string() + R"("})" ) ); CHECK( !Flag( h, "ok" ) && Has( h.str( "error" ), "different Steam emulator" ), "another emulator family is refused with a clear message: %s", h.str( "error" ).c_str() );
 		CHECK( Parse( core.Handle( R"({"cmd":"status"})" ) ).str( "state" ) == "idle", "and no session is left running" );
 	}
+	printf( "WIP13 management commands (compat_*, endpoint_*, net_*)\n" );
+	{
+		Rig r; fs::path game = r.dir / "Game", gbe = r.dir / "gbe"; auto Put = []( const fs::path &f, const std::string &d ) { fs::create_directories( f.parent_path() ); std::ofstream( f, std::ios::binary ) << d; };
+		auto Pe = []( const std::string &tail ) { std::string x( 0x40, '\0' ); x[0] = 'M'; x[1] = 'Z'; x[0x3c] = 0x40; x += std::string( "PE\0\0", 4 ); x += std::string( "\x64\x86", 2 ); x += std::string( 600, '\0' ); return x + tail; };
+		Put( game / "steam_api64.dll", Pe( "ORIG" ) ); Put( game / "steam_appid.txt", "480\n" ); Put( gbe / "x64/steam_api64.dll", Pe( "GBE" ) );
+		auto o = r.Opts(); o.gbeDir = gbe.string(); o.compatDbFile = ( r.dir / "compat.json" ).string(); o.opLogFile = ( r.dir / "ops.jsonl" ).string(); o.endpointsFile = ( r.dir / "endpoints.json" ).string(); o.secretsFile = ( r.dir / "secrets.json" ).string(); o.repairJournalFile = ( r.dir / "repairs.json" ).string();
+		o.secretProtector.wrap = []( const std::string &a, std::string &b ) { b = std::string( a.rbegin(), a.rend() ); return true; }; o.secretProtector.unwrap = []( const std::string &a, std::string &b ) { b = std::string( a.rbegin(), a.rend() ); return true; };
+		o.endpointProbes.tcp = []( const std::string &host, int, int, int &rtt, std::string &err ) { if ( host == "up.org" ) { rtt = 7; return true; } err = "refused"; return false; };
+		o.localAddresses = [] { return std::vector<std::string>{ "192.168.1.9" }; }; o.canBindUdp = []( const std::string & ) { return true; };
+		svc::ServiceCore core( o ); auto Cmd = [&]( const std::string &json ) { return Parse( core.Handle( json ) ); };
+		const std::string gp = game.string();
+		// ---- compatibility
+		Json rep = Cmd( "{\"cmd\":\"compat_report\",\"dir\":\"" + gp + "\",\"title\":\"Test Game\"}" ); CHECK( Flag( rep, "ok" ), "%s", rep.str( "error" ).c_str() ); CHECK( rep.get( "report" ) && rep.get( "report" )->str( "verdict" ) == "ready" && rep.get( "report" )->num( "appId" ) == 480, "preflight says ready, AppID 480" );
+		CHECK( !Flag( Cmd( R"({"cmd":"compat_report","dir":"relative/path"})" ), "ok" ), "relative folder refused" ); CHECK( !Flag( Cmd( "{\"cmd\":\"compat_report\",\"dir\":\"" + ( r.dir / "nope" ).string() + "\"}" ), "ok" ), "missing folder refused" );
+		Json db = Cmd( R"({"cmd":"compat_db"})" ); CHECK( Flag( db, "ok" ) && db.get( "games" ) && db.get( "games" )->a.size() == 1, "report stored in the local database" );
+		Json lg = Cmd( R"({"cmd":"compat_log","n":10})" ); CHECK( Flag( lg, "ok" ) && lg.get( "entries" ) && !lg.get( "entries" )->a.empty() && lg.get( "entries" )->a.back().str( "op" ) == "compat-report", "the operation log has the report" );
+		Json vf = Cmd( "{\"cmd\":\"compat_verify\",\"dir\":\"" + gp + "\"}" ); CHECK( Flag( vf, "ok" ) && !Flag( vf, "installed" ), "verify: not installed" ); CHECK( !Flag( Cmd( "{\"cmd\":\"compat_backup\",\"dir\":\"" + gp + "\"}" ), "ok" ), "backup refused when nothing is installed" );
+		CHECK( !Flag( Cmd( "{\"cmd\":\"compat_restore_backup\",\"dir\":\"" + gp + "\",\"id\":\"../x\"}" ), "ok" ), "path-like backup id refused" );
+		// ---- endpoints
+		Json a1 = Cmd( R"({"cmd":"endpoint_add","name":"Home","kind":"server","address":"up.org:8080"})" ); CHECK( Flag( a1, "ok" ) && a1.str( "id" ) == "ep-1", "add: %s", a1.str( "error" ).c_str() );
+		CHECK( !Flag( Cmd( R"({"cmd":"endpoint_add","name":"Again","kind":"server","address":"UP.org:8080"})" ), "ok" ), "duplicate address refused" ); CHECK( !Flag( Cmd( R"({"cmd":"endpoint_add","name":"Cred","kind":"update","address":"https://user:pw@x.org/"})" ), "ok" ), "credentials in an address refused" );
+		CHECK( !Flag( Cmd( R"({"cmd":"endpoint_add","name":"K","kind":"bogus","address":"x.org:1"})" ), "ok" ), "unknown kind refused" ); Json a2 = Cmd( R"({"cmd":"endpoint_add","name":"Down","kind":"relay","address":"down.org:9"})" ); CHECK( Flag( a2, "ok" ), "second endpoint" );
+		CHECK( Flag( Cmd( R"({"cmd":"endpoint_secret","id":"ep-1","secret":"S3CRET-TOKEN"})" ), "ok" ), "secret stored" ); std::string listTxt = core.Handle( R"({"cmd":"endpoint_list"})" ); CHECK( listTxt.find( "S3CRET" ) == std::string::npos && listTxt.find( "\"hasSecret\":true" ) != std::string::npos, "list shows that a secret exists, never its value" );
+		auto Slurp = []( const fs::path &f ) { std::ifstream i( f, std::ios::binary ); return std::string( std::istreambuf_iterator<char>( i ), {} ); };
+		CHECK( Slurp( r.dir / "endpoints.json" ).find( "S3CRET" ) == std::string::npos && Slurp( r.dir / "secrets.json" ).find( "S3CRET" ) == std::string::npos && Slurp( r.dir / "secrets.json" ).find( "GLP1:" ) != std::string::npos, "neither file holds the secret in the clear" );
+		CHECK( Slurp( r.dir / "ops.jsonl" ).find( "S3CRET" ) == std::string::npos, "the operation log never holds a secret" ); CHECK( core.Handle( R"({"cmd":"endpoint_export"})" ).find( "S3CRET" ) == std::string::npos, "export has no secret" );
+		Json ck = Cmd( R"({"cmd":"endpoint_check"})" ); CHECK( Flag( ck, "ok" ) && ck.get( "results" ) && ck.get( "results" )->a.size() == 2, "check both" ); if ( ck.get( "results" ) && ck.get( "results" )->a.size() == 2 ) { CHECK( ck.get( "results" )->a[0].str( "state" ) == "ok" && ck.get( "results" )->a[0].num( "rttMs" ) == 7, "up server is ok with its round trip" ); CHECK( ck.get( "results" )->a[1].str( "state" ) == "unreachable", "down server is unreachable" ); }
+		CHECK( !Flag( Cmd( R"({"cmd":"endpoint_pin","id":"ep-1","pin":")" + std::string( 64, 'a' ) + "\"}" ), "ok" ), "pin without confirm refused" ); CHECK( !Flag( Cmd( R"({"cmd":"endpoint_pin","id":"ep-1","confirm":true,"pin":")" + std::string( 64, 'a' ) + "\"}" ), "ok" ), "pins do not apply to a plain server endpoint" );
+		Json up = Cmd( R"({"cmd":"endpoint_update","id":"ep-2","note":"spare relay"})" ); CHECK( Flag( up, "ok" ), "update" ); CHECK( Flag( Cmd( R"({"cmd":"endpoint_remove","id":"ep-2"})" ), "ok" ) && !Flag( Cmd( R"({"cmd":"endpoint_remove","id":"ep-2"})" ), "ok" ), "remove once" );
+		{ svc::ServiceCore again( o ); Json l2 = Parse( again.Handle( R"({"cmd":"endpoint_list"})" ) ); CHECK( l2.get( "list" ) && l2.get( "list" )->get( "endpoints" ) && l2.get( "list" )->get( "endpoints" )->a.size() == 1, "the list survives a restart" ); }
+		// ---- network check
+		Json nc = Cmd( R"({"cmd":"net_check"})" ); CHECK( Flag( nc, "ok" ) && nc.get( "findings" ) && !nc.get( "findings" )->a.empty() && nc.get( "repairs" ) && nc.get( "repairs" )->a.size() == 1, "findings and one repair in the catalogue" );
+		bool adapterOk = false, srvOk = false, skippedSession = false; if ( nc.get( "findings" ) ) for ( auto &f : nc.get( "findings" )->a ) { if ( f.str( "id" ) == "adapter" && f.str( "status" ) == "ok" ) adapterOk = true; if ( f.str( "id" ) == "endpoint:ep-1" && f.str( "status" ) == "ok" ) srvOk = true; if ( f.str( "id" ) == "session" && f.str( "status" ) == "skipped" ) skippedSession = true; }
+		CHECK( adapterOk && srvOk && skippedSession, "adapter ok, server ok, session checks skipped when idle" );
+		CHECK( !Flag( Cmd( R"({"cmd":"net_repair","id":"firewall-chat"})" ), "ok" ), "a repair without consent does nothing" ); CHECK( !Flag( Cmd( R"({"cmd":"net_repair","id":"firewall-chat","consent":false})" ), "ok" ) && r.Count( "add" ) == 0, "explicit no: no firewall change" );
+		CHECK( !Flag( Cmd( R"({"cmd":"net_undo","id":"firewall-chat"})" ), "ok" ), "nothing to undo: GameLink did not make a change" );
+		Json rp = Cmd( R"({"cmd":"net_report","redact":true})" ); CHECK( Flag( rp, "ok" ) && rp.str( "text" ).find( "GameLink network check" ) == 0, "report text" );
+		CHECK( !Flag( Cmd( R"({"cmd":"net_bogus"})" ), "ok" ) && !Flag( Cmd( R"({"cmd":"endpoint_bogus"})" ), "ok" ) && !Flag( Cmd( R"({"cmd":"compat_bogus","dir":")" + gp + "\"}" ), "ok" ), "unknown subcommands are refused" );
+	}
+	printf( "management commands are off when their files are not configured\n" );
+	{ Rig r; svc::ServiceCore core( r.Opts() ); CHECK( !Flag( Parse( core.Handle( R"({"cmd":"endpoint_list"})" ) ), "ok" ), "no endpoint file: refused" ); CHECK( !Flag( Parse( core.Handle( R"({"cmd":"compat_log"})" ) ), "ok" ), "no log file: refused" ); CHECK( Flag( Parse( core.Handle( R"({"cmd":"net_check"})" ) ), "ok" ), "the read-only network check works without any file" ); CHECK( !Flag( Parse( core.Handle( R"({"cmd":"net_repair","id":"firewall-chat","consent":true})" ) ), "ok" ), "repairs refused without a journal file" ); }
+	printf( "External VLAN: adapters, hosting on a named adapter, diagnostics, saved networks\n" );
+	{
+		Rig r; const std::string zt = "ZeroTier One [8056c2e21c000001]";
+		std::vector<vlan::AdapterAddr> pc = { { "Ethernet", "Intel Ethernet", "192.168.1.10", 24, true, true }, { zt, "ZeroTier Virtual Port", "10.147.17.5", 24, true, true }, { "Hotshare", "Hotshare Network Adapter", "10.5.0.1", 24, false, false } };
+		r.lan = { "192.168.1.10", "10.147.17.5" };   // what the PC really has: the built-in host only advertises addresses that are assigned
+		std::string lastSrc; auto o = r.Opts(); o.vlanFile = ( r.dir / "vlan.json" ).string(); o.vlanAdapters = [&] { return pc; };
+		o.vlanConnect = [&]( const std::string &, int, int, const std::string &src ) { lastSrc = src; vlan::ConnectResult c; c.outcome = vlan::ConnectOutcome::Connected; c.rttMs = 12; return c; };
+		{
+			svc::ServiceCore core( o ); auto Cmd = [&]( const std::string &json ) { return Parse( core.Handle( json ) ); };
+			Json ad = Cmd( R"({"cmd":"vlan_adapters"})" ); CHECK( Flag( ad, "ok" ) && ad.str( "default" ) == zt && ad.get( "adapters" ) && ad.get( "adapters" )->a.size() == 2, "VPN adapters listed, the physical NIC is not (n=%zu)", ad.get( "adapters" ) ? ad.get( "adapters" )->a.size() : 0 );
+			Json ps = Cmd( R"({"cmd":"vlan_parse","text":"10.147.17.9:5000"})" ); CHECK( Flag( ps, "ok" ) && ps.str( "ip" ) == "10.147.17.9" && ps.num( "port", 0 ) == 5000 ); CHECK( !Flag( Cmd( R"({"cmd":"vlan_parse","text":"my.host"})" ), "ok" ) && !Cmd( R"({"cmd":"vlan_parse","text":"127.0.0.1"})" ).str( "error" ).empty() );
+			Json vt = Cmd( "{\"cmd\":\"vlan_test\",\"ip\":\"10.147.17.9\",\"adapter\":\"" + zt + "\"}" ); CHECK( Flag( vt, "ok" ) && vt.str( "verdict" ).find( "UDP" ) != std::string::npos && vt.get( "steps" ) && lastSrc == "10.147.17.5", "test runs from the VPN adapter's address (%s)", lastSrc.c_str() );
+			vt = Cmd( R"({"cmd":"vlan_test","ip":"10.5.0.9","adapter":"Hotshare"})" ); CHECK( Flag( vt, "ok" ) && vt.str( "verdict" ).find( "disconnected" ) != std::string::npos, "a disconnected adapter is explained, not probed" );
+			printf( "  hosting\n" );
+			Json h = Cmd( R"({"cmd":"host","vlanAdapter":"Hotshare"})" ); CHECK( !Flag( h, "ok" ) && h.str( "error" ).find( "not connected" ) != std::string::npos && r.spawns == 0, "never host on a dead adapter: %s", h.str( "error" ).c_str() );
+			h = Cmd( R"({"cmd":"host","vlanAdapter":"No Such VPN"})" ); CHECK( !Flag( h, "ok" ) && r.spawns == 0 );
+			h = Cmd( "{\"cmd\":\"host\",\"vlanAdapter\":\"" + zt + "\"}" ); CHECK( Flag( h, "ok" ), "%s", h.str( "error" ).c_str() );
+			Invite iv; std::string err; int64_t now = (int64_t)std::chrono::duration_cast<std::chrono::seconds>( std::chrono::system_clock::now().time_since_epoch() ).count();
+			CHECK( DecodeInvite( h.str( "invite" ), now, iv, err ), "%s", err.c_str() ); CHECK( Eq( iv.servers, { "10.147.17.5:" + r.P(), "203.0.113.5:" + r.P(), "192.168.1.10:" + r.P() } ), "the VPN address leads the invite: %s", iv.servers.empty() ? "" : iv.servers[0].c_str() );
+			CHECK( Flag( Cmd( R"({"cmd":"leave"})" ), "ok" ) );
+			printf( "  saved networks\n" );
+			Json sv = Cmd( "{\"cmd\":\"vlan_network_save\",\"id\":\"net-1\",\"name\":\"Friday LAN\",\"adapter\":\"" + zt + "\",\"provider\":\"ZeroTier\",\"invite\":\"GL1:abc\",\"servers\":[\"10.147.17.5\",\"10.147.17.6:47620\"]}" ); CHECK( Flag( sv, "ok" ), "%s", sv.str( "error" ).c_str() );
+			CHECK( !Flag( Cmd( "{\"cmd\":\"vlan_network_save\",\"id\":\"net-2\",\"servers\":[\"not-an-ip\"]}" ), "ok" ), "a bad server address is refused" );
+			Json rd = Cmd( R"({"cmd":"vlan_ready"})" ); CHECK( Flag( rd, "ok" ) && rd.get( "networks" ) && rd.get( "networks" )->a.size() == 1 && rd.get( "networks" )->a[0].str( "ip" ) == "10.147.17.5" && rd.get( "networks" )->a[0].str( "invite" ) == "GL1:abc", "its adapter is connected: can be rejoined" );
+			pc[1].ip = "10.147.17.99"; rd = Cmd( R"({"cmd":"vlan_ready"})" ); CHECK( rd.get( "networks" ) && rd.get( "networks" )->a.size() == 1 && rd.get( "networks" )->a[0].str( "ip" ) == "10.147.17.99", "the VPN address changed: same network, found by adapter name" );
+			pc[1].up = pc[1].ready = false; rd = Cmd( R"({"cmd":"vlan_ready"})" ); CHECK( rd.get( "networks" ) && rd.get( "networks" )->a.empty(), "VPN disconnected: nothing to rejoin yet" ); pc[1].up = pc[1].ready = true;
+			CHECK( Flag( Cmd( R"({"cmd":"vlan_peer_note","key":"KEY-bob","ip":"10.147.17.9","name":"Bob"})" ), "ok" ) ); CHECK( Flag( Cmd( R"({"cmd":"vlan_peer_note","key":"KEY-bob","ip":"10.147.17.50"})" ), "ok" ) );
+			Json st = Cmd( R"({"cmd":"vlan_networks"})" ); CHECK( Flag( st, "ok" ) && st.get( "store" ) && st.get( "store" )->get( "peers" ) && st.get( "store" )->get( "peers" )->a.size() == 1 && st.get( "store" )->get( "peers" )->a[0].str( "ip" ) == "10.147.17.50", "peer remembered by key: one entry with the new IP" );
+		}
+		{ svc::ServiceCore core2( o ); Json st = Parse( core2.Handle( R"({"cmd":"vlan_networks"})" ) ); CHECK( Flag( st, "ok" ) && st.get( "store" ) && st.get( "store" )->get( "networks" ) && st.get( "store" )->get( "networks" )->a.size() == 1, "saved networks survive a service restart" );
+			CHECK( Flag( Parse( core2.Handle( R"({"cmd":"vlan_network_remove","id":"net-1"})" ) ), "ok" ) && !Flag( Parse( core2.Handle( R"({"cmd":"vlan_network_remove","id":"net-1"})" ) ), "ok" ) ); }
+		{ Rig r2; auto o2 = r2.Opts(); o2.vlanAdapters = o.vlanAdapters; svc::ServiceCore core3( o2 ); CHECK( Flag( Parse( core3.Handle( R"({"cmd":"vlan_adapters"})" ) ), "ok" ) && !Flag( Parse( core3.Handle( R"({"cmd":"vlan_networks"})" ) ), "ok" ), "detection works without a store; the store is off when its file is not configured" ); }
+	}
+	{ printf( "join a server by address: probe, confirm the fingerprint, trust, refuse a changed key\n" );
+		Rig r; std::string capA( 64, 'a' ), capB( 64, 'b' ), cur = capA; std::atomic<int> gets{ 0 }; std::string fpA = CaFingerprint( capA ), fpB = CaFingerprint( capB );
+		auto opts = [&] { auto o = r.Opts(); o.vlanFile = ( r.dir / "vlan.json" ).string(); o.serverGet = [&]( const std::string &, int, const std::string &path, int, int &status, std::string &body, std::string & ) { gets++; status = path == "/v1/info" ? 200 : 404; body = "{\"region\":\"eu\",\"ca_pub\":\"" + cur + "\",\"proto\":1}"; return true; }; return o; };
+		{ svc::ServiceCore core( opts() );
+			Json p = Parse( core.Handle( R"({"cmd":"vlan_server_probe","text":"10.20.30.40"})" ) ); CHECK( Flag( p, "ok" ) && p.str( "state" ) == "new" && p.str( "fingerprint" ) == fpA && p.str( "endpoint" ) == "10.20.30.40:47620", "%s", p.str( "error" ).c_str() ); CHECK( Has( p.str( "note" ), "First contact" ) );
+			CHECK( Strs( Parse( core.Handle( R"({"cmd":"vlan_servers"})" ) ), "x" ).empty() ); CHECK( Has( core.Handle( R"({"cmd":"vlan_servers"})" ), "\"servers\":[]" ), "probing pins nothing" );
+			Json bad = Parse( core.Handle( R"({"cmd":"vlan_server_trust","text":"10.20.30.40","caPub":")" + capA + R"(","confirm":"AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA"})" ) ); CHECK( !Flag( bad, "ok" ), "a wrong confirmation is refused" ); CHECK( Has( core.Handle( R"({"cmd":"vlan_servers"})" ), "\"servers\":[]" ) );
+			cur = capB; Json moved = Parse( core.Handle( R"({"cmd":"vlan_server_trust","text":"10.20.30.40","caPub":")" + capA + R"(","confirm":")" + fpA + R"("})" ) ); CHECK( !Flag( moved, "ok" ) && Has( moved.str( "error" ), "no longer presents" ), "the server changed key between probe and trust: nothing pinned" ); cur = capA;
+			Json t = Parse( core.Handle( R"({"cmd":"vlan_server_trust","text":"10.20.30.40","caPub":")" + capA + R"(","confirm":")" + fpA + R"(","label":"club","verified":true})" ) ); CHECK( Flag( t, "ok" ) && t.str( "fingerprint" ) == fpA, "%s", t.str( "error" ).c_str() );
+			CHECK( Parse( core.Handle( R"({"cmd":"vlan_server_probe","text":"10.20.30.40:47620"})" ) ).str( "state" ) == "trusted" );
+			cur = capB; Json mm = Parse( core.Handle( R"({"cmd":"vlan_server_probe","text":"10.20.30.40"})" ) ); CHECK( mm.str( "state" ) == "mismatch" && mm.str( "pinnedFingerprint" ) == fpA && Has( mm.str( "note" ), "DIFFERENT" ), "an impostor at a pinned address is flagged" );
+			CHECK( !Flag( Parse( core.Handle( R"({"cmd":"vlan_server_trust","text":"10.20.30.40","caPub":")" + capB + R"(","confirm":")" + fpB + R"("})" ) ), "ok" ), "trust never overwrites a pin" ); }
+		{ svc::ServiceCore core( opts() ); cur = capB; CHECK( Parse( core.Handle( R"({"cmd":"vlan_server_probe","text":"10.20.30.40"})" ) ).str( "state" ) == "mismatch", "the pin survives a service restart" );
+			CHECK( !Flag( Parse( core.Handle( R"({"cmd":"vlan_server_replace","text":"10.20.30.40","caPub":")" + capB + R"(","confirm":")" + fpA + R"("})" ) ), "ok" ), "replacing needs the new fingerprint" );
+			CHECK( Flag( Parse( core.Handle( R"({"cmd":"vlan_server_replace","text":"10.20.30.40","caPub":")" + capB + R"(","confirm":")" + fpB + R"("})" ) ), "ok" ) && Parse( core.Handle( R"({"cmd":"vlan_server_probe","text":"10.20.30.40"})" ) ).str( "state" ) == "trusted" );
+			CHECK( Flag( Parse( core.Handle( R"({"cmd":"vlan_server_forget","text":"10.20.30.40"})" ) ), "ok" ) && Parse( core.Handle( R"({"cmd":"vlan_server_probe","text":"10.20.30.40"})" ) ).str( "state" ) == "new" );
+			CHECK( !Flag( Parse( core.Handle( R"({"cmd":"vlan_server_probe","text":"http://10.20.30.40/x"})" ) ), "ok" ), "a link is not an address" ); } }
 	printf( "\n%d checks, %d failed\n", g_checks, g_fail ); return g_fail ? 1 : 0;
 }

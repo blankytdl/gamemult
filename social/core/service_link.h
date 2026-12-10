@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 namespace gl::social::core {
-struct SessionInfo { bool ok = false; std::string state, vip; std::vector<std::string> peers; };   // state: idle | hosting | joined ...; vip: this PC's virtual address; peers: the others' addresses
+struct SessionInfo { bool ok = false; std::string state, vip, adapter, adapterError; std::vector<std::string> peers; };   // adapter: none | opening | up | error, "" from an older service. The vip is known BEFORE the adapter is up: do not bind to it until adapter == up   // state: idle | hosting | joined ...; vip: this PC's virtual address; peers: the others' addresses
 bool ParseStatus( const std::string &json, SessionInfo &out );     // tolerant of extra fields; only well-formed IPv4 addresses are kept; our own address is dropped
 // ---- what the overlays show. Presence and join invites come ONLY from the service's `friends` answer (mutual friends, expires server-side); measured
 // ping and direct/relay come ONLY from the session's own peer list. Neither is guessed from the other.

@@ -20,6 +20,7 @@
 #include <string>
 #include <memory>
 #include <vector>
+#include <ctime>
 #include <gl/json.h>
 #include "ids.h"
 #include "update_client.h"
@@ -34,8 +35,6 @@ static std::wstring W( const std::string &s ) { if ( s.empty() ) return L""; int
 static std::string U( const std::wstring &w ) { if ( w.empty() ) return ""; int n = WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr ); std::string s( n, 0 ); WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr ); return s; }
 static std::string Short( const std::string &k ) { return k.substr( 0, 8 ) + "…"; }
 static std::string Trim( std::string s ) { size_t a = s.find_first_not_of( " \t\r\n" ), b = s.find_last_not_of( " \t\r\n" ); return a == std::string::npos ? "" : s.substr( a, b - a + 1 ); }
-static size_t LastPathSeparator( const std::wstring &s ) { for ( size_t i = s.size(); i > 0; --i ) if ( s[i - 1] == L'\\' || s[i - 1] == L'/' ) return i - 1; return std::wstring::npos; }
-static bool HasWidePrefix( const wchar_t *s, const wchar_t *prefix, size_t n ) { for ( size_t i = 0; i < n; ++i ) if ( !s[i] || s[i] != prefix[i] ) return false; return true; }
 static bool IsTrue( const Json &j, const char *k ) { auto *v = j.get( k ); return v && v->type == Json::Bool && v->b; }
 static bool Ok( const Json &j ) { return IsTrue( j, "ok" ); }
 
@@ -137,7 +136,7 @@ static bool LaunchElevated( const std::wstring &we, const std::wstring &dir, std
 	g_game.job = nullptr; g_game.proc = sx.hProcess; g_game.startMs = GetTickCount64(); return true;
 }
 static bool LaunchGame( const std::string &exe, std::string &err ) {
-	CloseGame(); std::wstring we = W( exe ); size_t sl = LastPathSeparator( we ); std::wstring dir = sl == std::wstring::npos ? L"" : we.substr( 0, sl );
+	CloseGame(); std::wstring we = W( exe ); size_t sl = we.find_last_of( L"\\/" ); std::wstring dir = sl == std::wstring::npos ? L"" : we.substr( 0, sl );
 	if ( GetFileAttributesW( we.c_str() ) == INVALID_FILE_ATTRIBUTES ) { err = "The game's program was not found: " + exe; return false; }
 	HANDLE job = CreateJobObjectW( nullptr, nullptr ); STARTUPINFOW si{}; si.cb = sizeof( si ); PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + we + L"\""; std::vector<wchar_t> cl( cmd.begin(), cmd.end() ); cl.push_back( 0 );
 	if ( !CreateProcessW( we.c_str(), cl.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi ) ) {
@@ -155,7 +154,7 @@ struct Profile { std::string title, tip; };
 static std::vector<Game> g_games; static std::map<std::string, Profile> g_profiles;
 static Json g_status; static bool g_svcUp = false, g_statusBusy = false; static std::string g_invite, g_myKey; static unsigned g_evNext = 0; static std::vector<std::string> g_events;
 static Json g_friends; static bool g_haveFriends = false; static std::vector<Json> g_lan;
-static HFONT g_font; static int g_tab = 0; static HWND g_page[6], g_tabCtl, g_banner, g_status_bar; static int g_tick = 0;
+static HFONT g_font; static int g_tab = 0; static HWND g_page[7], g_tabCtl, g_banner, g_status_bar; static int g_tick = 0;
 static UpdateInfo g_upd; static bool g_updReady = false;
 static std::vector<std::string> g_keysPeers, g_keysPending, g_keysFriends, g_keysReq, g_keysLan;
 static std::vector<std::string> g_lanInvites, g_friendInvites;
@@ -195,7 +194,7 @@ static void LvFill( int id, const std::vector<std::vector<std::string>> &rows, c
 static std::string Selected( int id, const std::vector<std::string> &store ) { int s = LvSel( Ctl( id ) ); return s >= 0 && s < (int)store.size() ? store[s] : ""; }
 
 // ---------------------------------------------------------------- layout
-enum { LB_GAME = 600, LB_HOSTPW, LB_INVITE, LB_JOINPW, LB_MYINV, LB_MEMBERS, LB_WAITING, LB_MYKEY, LB_ADDF, LB_REQ, LB_FR, LB_FNOTE, LB_LANHINT, LB_DIAGHINT, LB_SERV, LB_NAME, LB_RELAY, LB_RELAYHINT, LB_URL, LB_UPD, LB_PUBHOST, LB_PUBHINT };
+enum { LB_GAME = 600, LB_HOSTPW, LB_INVITE, LB_JOINPW, LB_MYINV, LB_MEMBERS, LB_WAITING, LB_MYKEY, LB_ADDF, LB_REQ, LB_FR, LB_FNOTE, LB_LANHINT, LB_DIAGHINT, LB_SERV, LB_NAME, LB_RELAY, LB_RELAYHINT, LB_URL, LB_UPD, LB_PUBHOST, LB_PUBHINT, LB_VADAPT, LB_VIP, LB_VPORT, LB_VINV, LB_VPW, LB_VNETS, LB_VPEERS };
 static int g_dpi = 96;
 static int Sc( int v ) { return MulDiv( v, g_dpi, 96 ); }
 static void Place( int id, int x, int y, int w, int h ) { if ( HWND c = Ctl( id ) ) SetWindowPos( c, nullptr, Sc( x ), Sc( y ), Sc( w ), Sc( h ), SWP_NOZORDER | SWP_NOACTIVATE ); }
@@ -227,13 +226,20 @@ static void LayoutPages( int W, int H ) {   // W,H in logical (96-dpi) units
 	Place( LB_SERV, 8, 8, w, 18 ); Place( E_SERVERS, 8, 26, w, 90 ); Place( LB_NAME, 8, 124, 300, 18 ); Place( E_NAME, 8, 142, 300, 22 ); Place( LB_PUBHOST, 320, 124, w - 312, 18 ); Place( E_PUBHOST, 320, 142, w - 312, 22 ); Place( LB_PUBHINT, 8, 168, w, 34 );
 	Place( LB_RELAY, 8, 208, 400, 18 ); Place( C_TCPRELAY, 8, 226, 420, 200 ); Place( LB_RELAYHINT, 8, 254, w, 34 );
 	Place( B_SAVESET, 8, 294, 110, 28 ); Place( S_VERSION, 8, 338, w, 20 ); Place( LB_URL, 8, 362, 300, 18 ); Place( E_UPDURL, 8, 380, w, 22 ); Place( B_CHECKUPD, 8, 410, 170, 28 ); Place( B_APPLYUPD, 186, 410, 170, 28 ); Place( S_UPDMSG, 8, 446, w, 44 );
+	// External VLAN
+	{ int half = ( w - 12 ) / 2; Place( LB_VADAPT, 8, 8, w, 18 ); Place( L_VADAPT, 8, 26, w - 120, 84 ); Place( B_VREFRESH, W - 8 - 108, 26, 108, 26 ); Place( K_VOTHER, 8, 112, 300, 20 );
+	  Place( LB_VIP, 8, 138, 200, 18 ); Place( E_VIP, 8, 156, 200, 22 ); Place( LB_VPORT, 216, 138, 60, 18 ); Place( E_VPORT, 216, 156, 70, 22 ); Place( B_VTEST, 296, 155, 140, 24 ); Place( B_VCONNECT, 444, 155, 110, 24 ); Place( B_VHOST, 562, 155, 120, 24 );
+	  Place( LB_VINV, 8, 184, w - 200, 18 ); Place( E_VINVITE, 8, 202, w - 200, 22 ); Place( LB_VPW, W - 8 - 184, 184, 184, 18 ); Place( E_VPW, W - 8 - 184, 202, 184, 22 ); Place( K_VAUTO, 8, 228, 400, 20 );
+	  Place( S_VVERDICT, 8, 252, w, 34 ); Place( L_VDIAG, 8, 288, w, 78 );
+	  Place( LB_VNETS, 8, 372, half, 18 ); Place( L_VNETS, 8, 390, half, 84 ); Place( B_VNETUSE, 8, 478, 90, 26 ); Place( B_VNETSAVE, 106, 478, 140, 26 ); Place( B_VNETREMOVE, 254, 478, 90, 26 );
+	  Place( LB_VPEERS, 8 + half + 12, 372, half, 18 ); Place( L_VPEERS, 8 + half + 12, 390, half, 84 ); Place( S_VHINT, 8, 510, w, std::max( 20, H - 510 - 8 ) ); }
 }
 static void Layout() {
 	RECT rc; GetClientRect( g_hwnd, &rc ); int bannerH = IsWindowVisible( g_banner ) ? Sc( 30 ) : 0;
 	RECT sb; SendMessageW( g_status_bar, WM_SIZE, 0, 0 ); GetWindowRect( g_status_bar, &sb ); int sbH = sb.bottom - sb.top;
 	SetWindowPos( g_banner, nullptr, 0, 0, rc.right, bannerH, SWP_NOZORDER ); SetWindowPos( g_tabCtl, nullptr, 0, bannerH, rc.right, rc.bottom - bannerH - sbH, SWP_NOZORDER );
 	RECT r = { 0, 0, rc.right, rc.bottom - bannerH - sbH }; TabCtrl_AdjustRect( g_tabCtl, FALSE, &r ); r.top += bannerH; r.bottom += bannerH;
-	for ( int i = 0; i < 6; i++ ) SetWindowPos( g_page[i], nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | ( i == g_tab ? SWP_SHOWWINDOW : SWP_HIDEWINDOW ) );
+	for ( int i = 0; i < 7; i++ ) SetWindowPos( g_page[i], nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | ( i == g_tab ? SWP_SHOWWINDOW : SWP_HIDEWINDOW ) );
 	LayoutPages( MulDiv( r.right - r.left, 96, g_dpi ), MulDiv( r.bottom - r.top, 96, g_dpi ) ); ChatFit();
 }
 
@@ -299,7 +305,7 @@ static void DoJoin() {
 }
 static void ChooseExe() {
 	const Game *g = SelectedGame(); if ( !g || g->category == "blocked" ) return;
-	wchar_t file[MAX_PATH * 2] = {}; std::wstring cur = W( ExeFor( *g ) ), dir = W( g->dir ); size_t fileChars = cur.size() < MAX_PATH * 2 - 1 ? cur.size() : MAX_PATH * 2 - 1; for ( size_t i = 0; i < fileChars; ++i ) file[i] = cur[i]; file[fileChars] = L'\0';
+	wchar_t file[MAX_PATH * 2] = {}; std::wstring cur = W( ExeFor( *g ) ), dir = W( g->dir ); wcsncpy( file, cur.c_str(), MAX_PATH * 2 - 1 );
 	OPENFILENAMEW o{}; o.lStructSize = sizeof( o ); o.hwndOwner = g_hwnd; o.lpstrFilter = L"Programs (*.exe)\0*.exe\0\0"; o.lpstrFile = file; o.nMaxFile = MAX_PATH * 2; o.lpstrInitialDir = dir.c_str();
 	o.lpstrTitle = L"Choose the program that starts this game"; o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
 	if ( !GetOpenFileNameW( &o ) ) return;
@@ -397,6 +403,96 @@ static void LoadLan() {
 		LvFill( L_LAN, rows, keys, g_keysLan );
 	} );
 }
+// ---------------------------------------------------------------- External VLAN
+// Use a virtual network the player already has (ZeroTier, Packet Raft, Hotshare, Radmin VPN, Hamachi, any IPv4 adapter) as the path between GameLink peers.
+// The logic lives in the service (vlan_* commands, tested there); this page only shows it. Not shown yet: members, rooms and coordinator of a replicated network
+// (the replicated log exists in social/core but is not connected to the app) and UDP verification.
+struct VAdapt { std::string name, ip, provider; };
+static std::vector<VAdapt> g_vad; static std::vector<std::string> g_keysVAd, g_keysVNet, g_keysVPeer, g_keysVDiag, g_vNetInvite, g_vPeerAddr;
+static ULONGLONG g_vAutoLast = 0; static bool g_vAutoBusy = false;
+static const VAdapt *VlanAdapter() { int s = LvSel( Ctl( L_VADAPT ) ); return s >= 0 && s < (int)g_vad.size() ? &g_vad[s] : nullptr; }
+static int VlanPort() { std::string t = Trim( Text( E_VPORT ) ); if ( t.empty() ) return 47620; if ( t.size() > 5 || t.find_first_not_of( "0123456789" ) != std::string::npos ) return 0; int n = atoi( t.c_str() ); return n >= 1 && n <= 65535 ? n : 0; }
+static std::string Ago( double ms ) { if ( ms <= 0 ) return ""; long m = (long)( ( (double)time( nullptr ) * 1000.0 - ms ) / 60000.0 ); if ( m < 1 ) return "just now"; if ( m < 60 ) return std::to_string( m ) + " min ago"; if ( m < 1440 ) return std::to_string( m / 60 ) + " h ago"; return std::to_string( m / 1440 ) + " d ago"; }
+static void LvSelectRow( int id, int row ) { LVITEMW s{}; s.stateMask = s.state = LVIS_SELECTED | LVIS_FOCUSED; SendMessageW( Ctl( id ), LVM_SETITEMSTATE, row, (LPARAM)&s ); }
+static void VlanRefresh() {
+	Call( Req( "vlan_adapters" ).b( "includeOther", Checked( K_VOTHER ) ).done(), []( const Json &j ) {
+		if ( !Ok( j ) ) { SetText( S_VHINT, j.str( "error", "Could not list the network adapters." ) ); return; }
+		std::string keep; if ( const VAdapt *c = VlanAdapter() ) keep = c->name; g_vad.clear(); std::vector<std::vector<std::string>> rows; std::vector<std::string> keys;
+		if ( auto *a = j.get( "adapters" ) ) for ( auto &x : a->a ) { VAdapt v; v.name = x.str( "name" ); v.ip = x.str( "ip" ); v.provider = x.str( "provider" ); g_vad.push_back( v );
+			rows.push_back( { v.name, v.provider.empty() ? "(not recognised)" : v.provider, v.ip + "/" + std::to_string( (int)x.num( "prefix", 0 ) ), x.str( "status" ) } ); keys.push_back( v.name + "\t" + v.ip ); }
+		LvFill( L_VADAPT, rows, keys, g_keysVAd );
+		if ( LvSel( Ctl( L_VADAPT ) ) < 0 ) { std::string want = keep.empty() ? j.str( "default" ) : keep; for ( size_t i = 0; i < g_vad.size(); i++ ) if ( g_vad[i].name == want ) { LvSelectRow( L_VADAPT, (int)i ); break; } }
+		SetText( S_VHINT, g_vad.empty() ? "No virtual network adapter was found. Start your VPN app (ZeroTier, Packet Raft, Hotshare, Radmin VPN, Hamachi, …) and press Refresh. You can still type an address by hand." : "" );
+	} );
+	Call( Req( "vlan_networks" ).done(), []( const Json &j ) {
+		if ( !Ok( j ) ) return; auto *st = j.get( "store" ); if ( !st ) return;
+		std::vector<std::vector<std::string>> rows, prow; std::vector<std::string> keys, pkeys; g_vNetInvite.clear(); g_vPeerAddr.clear();
+		if ( auto *a = st->get( "networks" ) ) for ( auto &n : a->a ) { std::string sv; if ( auto *s = n.get( "servers" ) ) for ( auto &e : s->a ) sv += ( sv.empty() ? "" : ", " ) + e.s; auto *ag = n.get( "auto" ); bool au = !ag || !( ag->type == Json::Bool && !ag->b );
+			rows.push_back( { n.str( "name" ), n.str( "adapter" ), sv, au ? "yes" : "no" } ); keys.push_back( n.str( "id" ) ); g_vNetInvite.push_back( n.str( "invite" ) ); }
+		if ( auto *a = st->get( "peers" ) ) for ( auto &p : a->a ) { std::string addr = p.str( "ip" ) + ":" + std::to_string( (int)p.num( "port", 47620 ) ); std::string nm = p.str( "name" ); if ( nm.empty() && !p.str( "key" ).empty() ) nm = Short( p.str( "key" ) );
+			prow.push_back( { nm, addr, Ago( p.num( "seen", 0 ) ) } ); pkeys.push_back( p.str( "key" ).empty() ? addr : p.str( "key" ) ); g_vPeerAddr.push_back( addr ); }
+		LvFill( L_VNETS, rows, keys, g_keysVNet ); LvFill( L_VPEERS, prow, pkeys, g_keysVPeer );
+	} );
+}
+static void VlanTest() {
+	int port = VlanPort(); if ( !port ) { Banner( "The port must be a number from 1 to 65535 (the default is 47620)." ); return; }
+	std::string ip = Trim( Text( E_VIP ) ); if ( ip.empty() ) { Banner( "Enter your friend's VLAN IP address first (the address their VPN app shows)." ); return; }
+	std::string ad; if ( const VAdapt *a = VlanAdapter() ) ad = a->name; Banner( "" ); Enable( B_VTEST, false ); SetText( S_VVERDICT, "Testing…" );
+	Call( Req( "vlan_test" ).str( "text", ip ).num( "port", port ).str( "adapter", ad ).done(), []( const Json &j ) {
+		Enable( B_VTEST, true ); std::vector<std::vector<std::string>> rows; std::vector<std::string> keys;
+		if ( !Ok( j ) ) { SetText( S_VVERDICT, j.str( "error", "The test could not run." ) ); LvFill( L_VDIAG, rows, keys, g_keysVDiag ); return; }
+		if ( auto *a = j.get( "steps" ) ) for ( auto &s : a->a ) { std::string lv = s.str( "level" ); rows.push_back( { s.str( "title" ), lv == "ok" ? "OK" : lv == "warn" ? "Check" : lv == "fail" ? "Problem" : "Info", s.str( "detail" ) } ); keys.push_back( s.str( "id" ) ); }
+		LvFill( L_VDIAG, rows, keys, g_keysVDiag ); SetText( S_VVERDICT, j.str( "verdict" ) );
+	} );
+}
+static void ShowPlay() { TabCtrl_SetCurSel( g_tabCtl, 0 ); g_tab = 0; Layout(); PollStatus(); }
+static void VlanJoin( const std::string &inv, const std::string &extra, const std::string &pw ) {
+	Req r( "join" ); r.str( "invite", inv ).str( "password", pw ).str( "name", g_set.name.empty() ? "Player" : g_set.name ).str( "tcpRelay", g_set.tcpRelay ); if ( !extra.empty() ) r.str( "extraServer", extra );   // the typed address is tried first; the invite's pinned CA still has to vouch for the server
+	Banner( "Connecting over the virtual network…", true );
+	Call( r.done(), [extra]( const Json &j ) {
+		if ( Fail( j ) ) return;
+		if ( !extra.empty() ) { size_t c = extra.find( ':' ); std::string h = extra.substr( 0, c ), p = c == std::string::npos ? "" : extra.substr( c + 1 ); Call( Req( "vlan_peer_note" ).str( "ip", h ).num( "port", p.empty() ? 47620 : atoi( p.c_str() ) ).done(), []( const Json & ) {} ); }
+		ShowPlay();
+	} );
+}
+static void VlanConnect() {
+	std::string inv = Trim( Text( E_VINVITE ) ); if ( inv.empty() ) { Banner( "Paste the invite your friend sent you. It proves the server is genuine; the address you typed is tried first." ); return; }
+	std::string ip = Trim( Text( E_VIP ) ), extra; if ( !ip.empty() ) { int port = VlanPort(); if ( !port ) { Banner( "The port must be a number from 1 to 65535 (the default is 47620)." ); return; } extra = ip.find( ':' ) == std::string::npos ? ip + ":" + std::to_string( port ) : ip; }
+	VlanJoin( inv, extra, Text( E_VPW ) );
+}
+static void VlanHost() {
+	const VAdapt *a = VlanAdapter(); if ( !a ) { Banner( "Select your virtual network adapter first (start your VPN app, then press Refresh)." ); return; }
+	Req r( "host" ); r.str( "vlanAdapter", a->name ).b( "upnp", false ).str( "name", g_set.name.empty() ? "Player" : g_set.name ).str( "password", Text( E_VPW ) ).b( "approval", false ).b( "lan", false ).b( "announce", false ).str( "tcpRelay", g_set.tcpRelay );
+	Enable( B_VHOST, false ); Banner( "Starting your server on " + a->name + " (" + a->ip + ")…", true );
+	Call( r.done(), []( const Json &j ) { Enable( B_VHOST, true ); if ( Fail( j ) ) return; g_invite = j.str( "invite" ); ShowHostWarnings( j ); ShowPlay(); } );
+}
+static void VlanSaveNetwork() {
+	std::string inv = Trim( Text( E_VINVITE ) ); if ( inv.empty() ) inv = g_invite; if ( inv.empty() ) { Banner( "Paste an invite, or host a session first: a network is saved from its invite." ); return; }
+	std::string ad, prov; if ( const VAdapt *a = VlanAdapter() ) { ad = a->name; prov = a->provider; }
+	Call( Req( "vlan_network_save" ).str( "invite", inv ).str( "adapter", ad ).str( "provider", prov ).b( "auto", Checked( K_VAUTO ) ).done(), []( const Json &j ) { if ( !Fail( j ) ) { Banner( "Network saved.", true ); VlanRefresh(); } } );
+}
+static void VlanUseNetwork() {
+	int s = LvSel( Ctl( L_VNETS ) ); if ( s < 0 || s >= (int)g_vNetInvite.size() ) { Banner( "Select a saved network first." ); return; } if ( g_vNetInvite[s].empty() ) { Banner( "That network has no invite stored. Paste one above and save it again." ); return; }
+	VlanJoin( g_vNetInvite[s], "", Text( E_VPW ) );
+}
+static void VlanRemoveNetwork() { std::string id = Selected( L_VNETS, g_keysVNet ); if ( id.empty() ) { Banner( "Select a saved network first." ); return; } Call( Req( "vlan_network_remove" ).str( "id", id ).done(), []( const Json &j ) { if ( !Fail( j ) ) VlanRefresh(); } ); }
+static void VlanUsePeer() { int s = LvSel( Ctl( L_VPEERS ) ); if ( s < 0 || s >= (int)g_vPeerAddr.size() ) return; const std::string &a = g_vPeerAddr[s]; size_t c = a.find( ':' ); SetText( E_VIP, a.substr( 0, c ) ); if ( c != std::string::npos ) SetText( E_VPORT, a.substr( c + 1 ) ); }
+// Rejoin a saved network by itself when its VPN adapter comes up. Matched by adapter NAME, so a changed VPN address does not matter. One try per 30 s; after a failure (for example a password is needed) it waits 10 minutes.
+static void VlanAutoRejoin() {
+	if ( !g_svcUp || SessionActive() || g_vAutoBusy || g_launchPending ) return; ULONGLONG now = GetTickCount64(); if ( now < g_vAutoLast ) return;
+#ifdef GL_UI_TEST
+	g_vAutoLast = now + 1000;   // the UI tests cannot wait 30 s between tries
+#else
+	g_vAutoLast = now + 30000;
+#endif
+	g_vAutoBusy = true;
+	Call( Req( "vlan_ready" ).done(), []( const Json &j ) {
+		g_vAutoBusy = false; if ( !Ok( j ) || SessionActive() ) return; auto *a = j.get( "networks" ); if ( !a || a->a.empty() ) return; const Json &n = a->a[0]; std::string inv = n.str( "invite" ); if ( inv.empty() ) return;
+		Banner( "Your virtual network \"" + n.str( "name" ) + "\" is online: reconnecting…", true );
+		Req r( "join" ); r.str( "invite", inv ).str( "name", g_set.name.empty() ? "Player" : g_set.name ).str( "tcpRelay", g_set.tcpRelay );
+		Call( r.done(), []( const Json &k ) { if ( Ok( k ) ) { Banner( "" ); return; } g_vAutoLast = GetTickCount64() + 600000; Banner( "Could not reconnect to your saved network: " + k.str( "error", "unknown error" ) ); } );
+	} );
+}
 static void GotoPlayWithInvite( const std::string &invite ) { if ( invite.empty() ) return; TabCtrl_SetCurSel( g_tabCtl, 0 ); g_tab = 0; Layout(); SetText( E_INVITE, invite ); SetFocus( Ctl( E_JOINPW ) ); }
 static void SendPresence() { if ( g_set.servers.empty() ) return; Call( Req( "presence" ).str( "server", g_set.servers[0] ).str( "name", g_set.name.empty() ? "Player" : g_set.name ).str( "status", g_set.presence ? "online" : "offline" ).done(), []( const Json & ) {} ); }
 static void RunDiag() {
@@ -458,6 +554,8 @@ static void OnCommand( int id, int code ) {
 	case B_CHANGEEXE: ChooseExe(); break;
 	case K_AUTOPLAY: g_set.autoPlay = Checked( K_AUTOPLAY ); SaveSettings(); UpdateGameInfo(); break;
 	case B_HOST: DoHost(); break;
+	case B_VREFRESH: VlanRefresh(); break; case K_VOTHER: if ( code == BN_CLICKED ) VlanRefresh(); break; case B_VTEST: VlanTest(); break; case B_VCONNECT: VlanConnect(); break; case B_VHOST: VlanHost(); break;
+	case B_VNETUSE: VlanUseNetwork(); break; case B_VNETSAVE: VlanSaveNetwork(); break; case B_VNETREMOVE: VlanRemoveNetwork(); break;
 	case B_JOIN: DoJoin(); break;
 	case B_COPYINVITE: CopyToClipboard( Text( E_MYINVITE ) ); break;
 	case B_LEAVE: Call( Req( "leave" ).done(), []( const Json &j ) { Fail( j ); g_invite.clear(); PollStatus(); } ); break;
@@ -511,6 +609,17 @@ static void BuildControls() {
 	LvCols( Ctl( L_REQUESTS ), { { L"Name", 220 }, { L"Key", 120 } } ); LvCols( Ctl( L_FRIENDS ), { { L"Name", 220 }, { L"Status", 110 }, { L"Game", 200 } } );
 	p = g_page[2];   // Local network
 	{ HWND cp = g_page[5]; Mk( cp, L"STATIC", L"", SS_LEFT, S_CHATMSG ); Mk( cp, L"BUTTON", L"Retry", BS_PUSHBUTTON | TS, B_CHATRETRY ); Mk( cp, L"BUTTON", L"Open chat in its own window", BS_PUSHBUTTON | TS, B_CHATSTANDALONE ); ShowWindow( GetDlgItem( cp, B_CHATRETRY ), SW_HIDE ); }
+	{ HWND vp = g_page[6];   // External VLAN
+		Lbl( vp, LB_VADAPT, L"Virtual network adapter (start your VPN app first)" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VADAPT, WS_EX_CLIENTEDGE ); Mk( vp, L"BUTTON", L"Refresh", BS_PUSHBUTTON | TS, B_VREFRESH ); Mk( vp, L"BUTTON", L"Show other adapters", BS_AUTOCHECKBOX | TS, K_VOTHER );
+		Lbl( vp, LB_VIP, L"Friend's VLAN IP" ); Mk( vp, L"EDIT", L"", EDIT, E_VIP, WS_EX_CLIENTEDGE ); Lbl( vp, LB_VPORT, L"Port" ); Mk( vp, L"EDIT", L"47620", EDIT | ES_NUMBER, E_VPORT, WS_EX_CLIENTEDGE );
+		Mk( vp, L"BUTTON", L"Test connection", BS_PUSHBUTTON | TS, B_VTEST ); Mk( vp, L"BUTTON", L"Connect", BS_PUSHBUTTON | TS, B_VCONNECT ); Mk( vp, L"BUTTON", L"Host server", BS_PUSHBUTTON | TS, B_VHOST );
+		Lbl( vp, LB_VINV, L"Invite (needed to connect: it proves the server is genuine)" ); Mk( vp, L"EDIT", L"", EDIT, E_VINVITE, WS_EX_CLIENTEDGE ); Lbl( vp, LB_VPW, L"Password (if any)" ); Mk( vp, L"EDIT", L"", EDIT | ES_PASSWORD, E_VPW, WS_EX_CLIENTEDGE );
+		Mk( vp, L"BUTTON", L"Reconnect to saved networks automatically", BS_AUTOCHECKBOX | TS, K_VAUTO ); Mk( vp, L"STATIC", L"", SS_LEFT, S_VVERDICT ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VDIAG, WS_EX_CLIENTEDGE );
+		Lbl( vp, LB_VNETS, L"Saved networks" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VNETS, WS_EX_CLIENTEDGE ); Mk( vp, L"BUTTON", L"Connect", BS_PUSHBUTTON | TS, B_VNETUSE ); Mk( vp, L"BUTTON", L"Save this network", BS_PUSHBUTTON | TS, B_VNETSAVE ); Mk( vp, L"BUTTON", L"Remove", BS_PUSHBUTTON | TS, B_VNETREMOVE );
+		Lbl( vp, LB_VPEERS, L"Recently used peers (double-click to use)" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VPEERS, WS_EX_CLIENTEDGE ); Mk( vp, L"STATIC", L"", SS_LEFT, S_VHINT );
+		Check( K_VAUTO, true );
+		LvCols( GetDlgItem( vp, L_VADAPT ), { { L"Adapter", 250 }, { L"Provider", 130 }, { L"Address", 130 }, { L"Status", 100 } } ); LvCols( GetDlgItem( vp, L_VDIAG ), { { L"Check", 170 }, { L"Result", 70 }, { L"Details", 640 } } );
+		LvCols( GetDlgItem( vp, L_VNETS ), { { L"Network", 140 }, { L"Adapter", 150 }, { L"Servers", 200 }, { L"Auto", 50 } } ); LvCols( GetDlgItem( vp, L_VPEERS ), { { L"Player", 140 }, { L"Address", 160 }, { L"Last seen", 110 } } ); }
 	Lbl( p, LB_LANHINT, L"Sessions found on this network without any server or internet. Hosts must choose “Show on my local network”." ); Mk( p, WC_LISTVIEWW, L"", LVS, L_LAN, WS_EX_CLIENTEDGE ); Mk( p, L"BUTTON", L"Join", BS_PUSHBUTTON | TS, B_LANJOIN );
 	LvCols( Ctl( L_LAN ), { { L"Game", 200 }, { L"Hosted by", 160 }, { L"Address", 130 }, { L"Notes", 160 } } );
 	p = g_page[3];   // Connection test
@@ -538,7 +647,7 @@ static std::wstring ChatExe() {
 #ifdef GL_UI_TEST
 	wchar_t o[MAX_PATH]; if ( GetEnvironmentVariableW( L"GL_CHAT_EXE", o, MAX_PATH ) ) return o;   // tests only: a stand-in chat program
 #endif
-	wchar_t b[MAX_PATH]; GetModuleFileNameW( nullptr, b, MAX_PATH ); std::wstring d = b; d = d.substr( 0, LastPathSeparator( d ) ); return d + L"\\chat\\gamelink-chat.exe";
+	wchar_t b[MAX_PATH]; GetModuleFileNameW( nullptr, b, MAX_PATH ); std::wstring d = b; d = d.substr( 0, d.find_last_of( L"\\/" ) ); return d + L"\\chat\\gamelink-chat.exe";
 }
 static bool ChatExeExists() { DWORD a = GetFileAttributesW( ChatExe().c_str() ); return a != INVALID_FILE_ATTRIBUTES && !( a & FILE_ATTRIBUTE_DIRECTORY ); }
 static void ChatSetUi() {
@@ -558,7 +667,7 @@ static void ChatStart() {
 	if ( g_chat == CS_STARTING || g_chat == CS_RUNNING ) return;   // never a second copy
 	if ( !ChatExeExists() ) { ChatFail( L"Chat is not part of this installation (chat\\gamelink-chat.exe was not found). You can reinstall GameLink to get it." ); return; }
 	std::wstring exe = ChatExe(), cmd = L"\"" + exe + L"\" --embed " + ( [] { wchar_t b[32]; swprintf( b, 32, L"%llx", (unsigned long long)(uintptr_t)g_page[5] ); return std::wstring( b ); } )();
-	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring dir = exe.substr( 0, LastPathSeparator( exe ) );
+	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring dir = exe.substr( 0, exe.find_last_of( L"\\/" ) );
 	if ( !CreateProcessW( exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW * 0, nullptr, dir.c_str(), &si, &pi ) ) { ChatFail( L"Chat could not be started (Windows error " + std::to_wstring( GetLastError() ) + L"). Make sure the Qt files next to gamelink-chat.exe are present." ); return; }
 	CloseHandle( pi.hThread ); g_chatProc = pi.hProcess; g_chatPid = pi.dwProcessId; g_chatStartTick = GetTickCount(); g_chat = CS_STARTING; g_chatWnd = nullptr; g_chatLaunches++; SetTimer( g_hwnd, 2, 200, nullptr ); ChatSetUi();
 }
@@ -570,7 +679,7 @@ static void ChatPoll() {
 	}
 	if ( g_chat == CS_STARTING ) {
 		struct Ctx { DWORD pid; HWND found; } c{ g_chatPid, nullptr };
-		EnumChildWindows( g_page[5], []( HWND h, LPARAM l ) -> BOOL { auto *c = (Ctx *)l; DWORD pid = 0; GetWindowThreadProcessId( h, &pid ); wchar_t cls[64] = {}; GetClassNameW( h, cls, 64 ); if ( pid == c->pid && GetParent( h ) == g_page[5] && ( HasWidePrefix( cls, L"Qt", 2 ) || HasWidePrefix( cls, L"GLFakeChat", 10 ) ) ) { c->found = h; return FALSE; } return TRUE; }, (LPARAM)&c );
+		EnumChildWindows( g_page[5], []( HWND h, LPARAM l ) -> BOOL { auto *c = (Ctx *)l; DWORD pid = 0; GetWindowThreadProcessId( h, &pid ); wchar_t cls[64] = {}; GetClassNameW( h, cls, 64 ); if ( pid == c->pid && GetParent( h ) == g_page[5] && ( wcsncmp( cls, L"Qt", 2 ) == 0 || wcsncmp( cls, L"GLFakeChat", 10 ) == 0 ) ) { c->found = h; return FALSE; } return TRUE; }, (LPARAM)&c );
 		if ( c.found ) { g_chatWnd = c.found; g_chat = CS_RUNNING; ChatFit(); ChatSetUi(); if ( g_tab == 5 ) ChatFocus(); }
 		else if ( GetTickCount() - g_chatStartTick > 20000 ) { TerminateProcess( g_chatProc, 1 ); ChatFail( L"The chat did not start in time. Select Retry, or open it in its own window." ); }
 	} else if ( !g_chatWnd || !IsWindow( g_chatWnd ) ) { TerminateProcess( g_chatProc, 1 ); ChatFail( L"The chat window went away. Select Retry to start it again." ); }
@@ -587,10 +696,10 @@ static void ChatRetry() { if ( g_chat == CS_FAILED ) { g_chat = CS_NONE; ChatSta
 static void ChatOpenStandalone() {
 	if ( g_chat == CS_RUNNING || g_chat == CS_STARTING ) { Banner( "Chat is already open in this window." ); return; }
 	std::wstring exe = ChatExe(); if ( !ChatExeExists() ) { Banner( "Chat is not installed (chat\\gamelink-chat.exe is missing)." ); return; }
-	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + exe + L"\"", dir = exe.substr( 0, LastPathSeparator( exe ) );
+	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + exe + L"\"", dir = exe.substr( 0, exe.find_last_of( L"\\/" ) );
 	if ( CreateProcessW( exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi ) ) { CloseHandle( pi.hThread ); CloseHandle( pi.hProcess ); } else Banner( "Chat could not be started." );
 }
-static void SelectTab( int i ) { g_tab = i; Layout(); if ( i == 1 ) LoadFriends(); if ( i == 2 ) LoadLan(); if ( i == 0 ) PollStatus(); if ( i == 5 ) { if ( g_chat == CS_NONE ) ChatStart(); ChatSetUi(); ChatFocus(); } }
+static void SelectTab( int i ) { g_tab = i; Layout(); if ( i == 1 ) LoadFriends(); if ( i == 2 ) LoadLan(); if ( i == 0 ) PollStatus(); if ( i == 6 ) VlanRefresh(); if ( i == 5 ) { if ( g_chat == CS_NONE ) ChatStart(); ChatSetUi(); ChatFocus(); } }
 
 static LRESULT CALLBACK MainProc( HWND h, UINT m, WPARAM w, LPARAM l ) {
 	switch ( m ) {
@@ -598,8 +707,8 @@ static LRESULT CALLBACK MainProc( HWND h, UINT m, WPARAM w, LPARAM l ) {
 	case WM_GETMINMAXINFO: { auto *mi = (MINMAXINFO *)l; mi->ptMinTrackSize.x = Sc( 760 ); mi->ptMinTrackSize.y = Sc( 560 ); return 0; }
 	case WM_COMMAND: OnCommand( LOWORD( w ), HIWORD( w ) ); return 0;
 	case WM_NOTIFY: { auto *nh = (NMHDR *)l; if ( nh->idFrom == ID_TAB && nh->code == TCN_SELCHANGE ) SelectTab( TabCtrl_GetCurSel( g_tabCtl ) );
-		if ( nh->code == NM_DBLCLK && nh->idFrom == L_LAN ) OnCommand( B_LANJOIN, 0 ); if ( nh->code == NM_DBLCLK && nh->idFrom == L_FRIENDS ) OnCommand( B_FRIENDJOIN, 0 ); return 0; }
-	case WM_TIMER: { if ( w == 2 ) { ChatPoll(); return 0; } PollStatus(); g_tick++; if ( g_tab == 1 && g_tick % 5 == 0 ) LoadFriends(); if ( g_tab == 2 && g_tick % 3 == 0 ) LoadLan(); return 0; }
+		if ( nh->code == NM_DBLCLK && nh->idFrom == L_LAN ) OnCommand( B_LANJOIN, 0 ); if ( nh->code == NM_DBLCLK && nh->idFrom == L_FRIENDS ) OnCommand( B_FRIENDJOIN, 0 ); if ( nh->code == NM_DBLCLK && nh->idFrom == L_VPEERS ) VlanUsePeer(); if ( nh->code == NM_DBLCLK && nh->idFrom == L_VNETS ) VlanUseNetwork(); return 0; }
+	case WM_TIMER: { if ( w == 2 ) { ChatPoll(); return 0; } PollStatus(); g_tick++; if ( g_tab == 1 && g_tick % 5 == 0 ) LoadFriends(); if ( g_tab == 2 && g_tick % 3 == 0 ) LoadLan(); if ( g_tab == 6 && g_tick % 5 == 0 ) VlanRefresh(); if ( g_tick % 10 == 3 ) VlanAutoRejoin(); return 0; }
 	case WM_RESULT: { auto *r = (Result *)l; if ( r->cb ) r->cb( r->j ); delete r; return 0; }
 	case WM_APP + 2: { auto *fn = (std::function<void()> *)l; ( *fn )(); delete fn; return 0; }
 	case WM_CTLCOLORSTATIC: {
@@ -626,8 +735,8 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE, PWSTR, int show ) {
 	g_tabCtl = CreateWindowExW( 0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP, 0, 0, 10, 10, g_hwnd, (HMENU)(INT_PTR)ID_TAB, inst, nullptr );
 	g_status_bar = CreateWindowExW( 0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, g_hwnd, (HMENU)(INT_PTR)ID_STATUSBAR, inst, nullptr );
 	int parts[2] = { 220, -1 }; SendMessageW( g_status_bar, SB_SETPARTS, 2, (LPARAM)parts ); SendMessageW( g_status_bar, SB_SETTEXTW, 0, (LPARAM)L"Connecting…" ); SendMessageW( g_status_bar, SB_SETTEXTW, 1 | 0, (LPARAM)W( std::string( "GameLink " ) + GL_VERSION_STRING ).c_str() );
-	const wchar_t *tabs[6] = { L"Play", L"Friends", L"Local network", L"Connection test", L"Settings", L"Chat" };
-	for ( int i = 0; i < 6; i++ ) { TCITEMW it{}; it.mask = TCIF_TEXT; it.pszText = const_cast<wchar_t *>( tabs[i] ); SendMessageW( g_tabCtl, TCM_INSERTITEMW, i, (LPARAM)&it ); g_page[i] = CreateWindowExW( WS_EX_CONTROLPARENT, L"GameLinkPage", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 10, 10, g_hwnd, (HMENU)(INT_PTR)( ID_PAGE_PLAY + i ), inst, nullptr ); }
+	const wchar_t *tabs[7] = { L"Play", L"Friends", L"Local network", L"Connection test", L"Settings", L"Chat", L"External VLAN" };
+	for ( int i = 0; i < 7; i++ ) { TCITEMW it{}; it.mask = TCIF_TEXT; it.pszText = const_cast<wchar_t *>( tabs[i] ); SendMessageW( g_tabCtl, TCM_INSERTITEMW, i, (LPARAM)&it ); g_page[i] = CreateWindowExW( WS_EX_CONTROLPARENT, L"GameLinkPage", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 10, 10, g_hwnd, (HMENU)(INT_PTR)( ID_PAGE_PLAY + i ), inst, nullptr ); }
 	SendMessageW( g_tabCtl, WM_SETFONT, (WPARAM)g_font, TRUE ); SendMessageW( g_status_bar, WM_SETFONT, (WPARAM)g_font, TRUE ); SendMessageW( g_banner, WM_SETFONT, (WPARAM)g_font, TRUE );
 	BuildControls(); LoadSettingsIntoControls(); SelectTab( 0 );
 	ShowWindow( g_hwnd, show ); UpdateWindow( g_hwnd ); SetTimer( g_hwnd, 1, 1000, nullptr );

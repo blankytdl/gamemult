@@ -1,5 +1,6 @@
 #include "tcp_transport.h"
 #include <chrono>
+#include <cerrno>
 #include <cstring>
 #ifdef _WIN32
 #include <winsock2.h>
@@ -32,13 +33,44 @@ TcpTransport::~TcpTransport() { Stop(); StopListening();
 	if ( wakeR_ >= 0 ) close( wakeR_ ); if ( wakeW_ >= 0 ) close( wakeW_ );
 #endif
 }
-bool TcpTransport::Listen( const std::string &ip, int port, std::string &err ) {
-	sock_t s = socket( AF_INET, SOCK_STREAM, 0 ); if ( s == kBad ) { err = "socket failed"; return false; } int one = 1; setsockopt( s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof( one ) );
-	sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons( uint16_t( port ) ); if ( inet_pton( AF_INET, ip.c_str(), &a.sin_addr ) != 1 ) { CloseSock( s ); err = "bad address"; return false; }
-	if ( bind( s, (sockaddr *)&a, sizeof( a ) ) != 0 || listen( s, 32 ) != 0 ) { CloseSock( s ); err = "cannot listen on that address and port"; return false; }
-	socklen_t l = sizeof( a ); getsockname( s, (sockaddr *)&a, &l ); NonBlock( s );
-	std::lock_guard<std::mutex> g( mu_ ); if ( listen_ != -1 ) CloseSock( (sock_t)listen_ ); listen_ = (intptr_t)s; port_ = ntohs( a.sin_port ); Wake(); return true;
+static int LastSockErr() {
+#ifdef _WIN32
+	return WSAGetLastError();
+#else
+	return errno;
+#endif
 }
+static ListenStatus ClassifyListenErr( int e ) {
+#ifdef _WIN32
+	if ( e == WSAEADDRNOTAVAIL ) return ListenStatus::AddressNotAvailable; if ( e == WSAEADDRINUSE ) return ListenStatus::PortInUse; if ( e == WSAEACCES ) return ListenStatus::AccessDenied;
+#else
+	if ( e == EADDRNOTAVAIL ) return ListenStatus::AddressNotAvailable; if ( e == EADDRINUSE ) return ListenStatus::PortInUse; if ( e == EACCES ) return ListenStatus::AccessDenied;
+#endif
+	return ListenStatus::Other;
+}
+ListenResult TcpTransport::ListenEx( const std::string &ip, int port ) {
+	ListenResult r; sock_t s = socket( AF_INET, SOCK_STREAM, 0 ); if ( s == kBad ) { r.osError = LastSockErr(); r.message = "could not create a socket (error " + std::to_string( r.osError ) + ")"; return r; }
+	int one = 1;
+#ifdef _WIN32
+	setsockopt( s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&one, sizeof( one ) );   // Windows SO_REUSEADDR would let a second process share the port: an occupied port could never be detected
+#else
+	setsockopt( s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof( one ) );
+#endif
+	sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons( uint16_t( port ) ); if ( inet_pton( AF_INET, ip.c_str(), &a.sin_addr ) != 1 ) { CloseSock( s ); r.status = ListenStatus::BadAddress; r.message = "\"" + ip + "\" is not a valid IPv4 address"; return r; }
+	bool bound = bind( s, (sockaddr *)&a, sizeof( a ) ) == 0; int e = bound ? 0 : LastSockErr(); if ( bound && listen( s, 32 ) != 0 ) { bound = false; e = LastSockErr(); }
+	if ( !bound ) {
+		CloseSock( s ); r.osError = e; r.status = ClassifyListenErr( e ); std::string code = " (error " + std::to_string( e ) + ")";
+		switch ( r.status ) {
+		case ListenStatus::AddressNotAvailable: r.message = "the address " + ip + " is not assigned to a network adapter on this PC" + code; break;
+		case ListenStatus::PortInUse: r.message = "port " + std::to_string( port ) + " on " + ip + " is already used by another program" + code; break;
+		case ListenStatus::AccessDenied: r.message = "Windows or a security program refused access to port " + std::to_string( port ) + " on " + ip + code; break;
+		default: r.message = "could not listen on " + ip + ":" + std::to_string( port ) + code; }
+		return r;
+	}
+	socklen_t l = sizeof( a ); getsockname( s, (sockaddr *)&a, &l ); NonBlock( s );
+	std::lock_guard<std::mutex> g( mu_ ); if ( listen_ != -1 ) CloseSock( (sock_t)listen_ ); listen_ = (intptr_t)s; port_ = ntohs( a.sin_port ); Wake(); r.status = ListenStatus::Ok; return r;
+}
+bool TcpTransport::Listen( const std::string &ip, int port, std::string &err ) { ListenResult r = ListenEx( ip, port ); if ( !r.ok() ) err = r.message; return r.ok(); }
 void TcpTransport::StopListening() { std::lock_guard<std::mutex> g( mu_ ); if ( listen_ != -1 ) { CloseSock( (sock_t)listen_ ); listen_ = -1; } Wake(); }
 void TcpTransport::Start( Node *n ) { node_ = n; if ( run_.exchange( true ) ) return; th_ = std::thread( [this] { Loop(); } ); }
 void TcpTransport::Stop() { if ( !run_.exchange( false ) ) return; Wake(); if ( th_.joinable() ) th_.join(); std::lock_guard<std::mutex> g( mu_ ); for ( auto &kv : conns_ ) CloseSock( kv.second->fd ); conns_.clear(); }

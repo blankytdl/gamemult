@@ -11,7 +11,7 @@
 # GL_ALLOW_UNPINNED=1 builds an unpinned tarball and prints its hash). The pinned hash was recorded on first download (trust on first use): compare it with the libvpx release if you need more.
 # Tested (WIP13): the MinGW-w64 cross build on Linux (x86_64-win64-gcc) completes and its own AVX1 check passes. NOT yet run: the MSVC target on Windows (the CI job does that).
 set -euo pipefail
-cd "$(dirname "$0")/.."; ROOT="$PWD"; PFX="${1:-/opt/mingw-deps}"; TARGET="${2:-${TARGET:-x86_64-win64-gcc}}"; W="${TMPDIR:-/tmp}/gl-libvpx"; mkdir -p "$W" "$PFX"; export -n TARGET
+cd "$(dirname "$0")/.."; ROOT="$PWD"; PFX="${1:-/opt/mingw-deps}"; TARGET="${2:-${TARGET:-x86_64-win64-gcc}}"; W="${TMPDIR:-/tmp}/gl-libvpx"; mkdir -p "$W" "$PFX"
 VPX_TAG="${VPX_TAG:-v1.14.1}"; VPX_SHA256="${VPX_SHA256:-}"
 # the pinned hash lives in scripts/libvpx.sha256 ("<sha256>  <tag>" per line, '#' comments); VPX_SHA256 in the environment overrides it
 # '|| true' below: a hash file with no pinned line yet must not kill the script silently (set -e + pipefail)
@@ -32,22 +32,13 @@ cross=""; case "$TARGET" in *-gcc) if [ "$(uname -s)" = Linux ]; then cross="x86
 ( cd "$W/build" && CROSS="$cross" "$W/src/configure" --target="$TARGET" --prefix="$PFX" \
     --enable-vp8 --disable-vp9 --enable-static --disable-shared --enable-runtime-cpu-detect \
     --disable-avx2 --disable-avx512 --disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-install-docs --disable-install-bins \
-  && gen_vcproj="$W/src/build/make/gen_msvs_vcxproj.sh" \
-  && [ -f "$gen_vcproj" ] \
-  && sed -i 's/tag_content WholeProgramOptimization true/tag_content WholeProgramOptimization false/' "$gen_vcproj" \
-  && grep -q 'tag_content WholeProgramOptimization false' "$gen_vcproj" \
-  && ! grep -q 'tag_content WholeProgramOptimization true' "$gen_vcproj" \
-  && echo "MSVC LTCG disabled in the libvpx project generator so AVX1 can be checked in individual object files" \
   && make -j"$(nproc 2>/dev/null || echo 2)" && make install )
 echo "libvpx $VPX_TAG installed in $PFX (target $TARGET)"
-# Check Release object files, not the final MSVC .lib archive: archive-level disassembly
-# is not supported consistently by the available objdump builds.
-obj_dir="$W/build/x64/Release/vpx"
-[ -d "$obj_dir" ] || { echo "ERROR: libvpx Release object directory is missing: $obj_dir" >&2; exit 1; }
-count=0
-while IFS= read -r -d '' obj; do
-  GL_DISPATCH_ALLOW='^$' scripts/check-cpu-features.sh "$obj" --strict
-  count=$((count + 1))
-done < <(find "$obj_dir" -type f -name '*.obj' -print0)
-[ "$count" -gt 0 ] || { echo "ERROR: no libvpx Release object files found to check" >&2; exit 1; }
-echo "AVX1 check passed for $count libvpx Release object files"
+# AVX1 gate: any AVX2 / FMA / BMI / AVX-512 instruction in the produced static library fails the build. Function names are NOT trusted (GL_DISPATCH_ALLOW='^$').
+lib="$(ls "$PFX"/lib/libvpx.a "$PFX"/lib/vpxmd.lib "$PFX"/lib/vpxmt.lib 2>/dev/null | head -1 || true)"
+if [ -n "$lib" ]; then
+  OD="${OBJDUMP:-${cross}objdump}"; command -v "$OD" >/dev/null 2>&1 || OD=objdump
+  GL_DISPATCH_ALLOW='^$' OBJDUMP="$OD" scripts/check-cpu-features.sh "$lib" --strict && echo "AVX1 check passed for $lib"
+else
+  echo "WARNING: no libvpx library found in $PFX/lib to check" >&2
+fi

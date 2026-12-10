@@ -121,7 +121,7 @@ Health CheckEndpoint( const Endpoint &e, const Probes &p, int64_t nowMs, int tim
 	if ( e.kind == Kind::Update && scheme == "https" ) {
 		if ( !p.tlsPin ) { h.detail = "the certificate check needs the platform TLS probe, which is not available here"; return h; }
 		std::string obs, err; if ( !p.tlsPin( host, port, obs, err ) ) { h.state = "unreachable"; h.detail = err.empty() ? "TLS connection failed" : err; return h; }
-		h.observedPin = obs; PinReview r = ReviewPin( e, obs ); h.detail = r.message; h.state = r.state == PinState::Mismatch ? "tls-mismatch" : r.state == PinState::Unpinned ? "tls-unpinned" : "ok"; return h;
+		h.observedPin = obs; PinReview r = ReviewPin( e, obs ); h.detail = r.message + ( err.empty() ? "" : " (" + err + ")" ); h.state = r.state == PinState::Mismatch ? "tls-mismatch" : r.state == PinState::Unpinned ? "tls-unpinned" : "ok"; return h;
 	}
 	if ( !p.tcp ) { h.detail = "no network probe available"; return h; }
 	int rtt = -1; std::string err; if ( p.tcp( host, port, timeoutMs, rtt, err ) ) { h.state = "ok"; h.rttMs = rtt; } else { h.state = "unreachable"; h.detail = err; }
@@ -162,11 +162,9 @@ bool EndpointStore::AcceptPin( const std::string &id, const std::string &obs, in
 	it->tlsPin = Lower( obs ); it->pinReviewedAt = now; return true;
 }
 void EndpointStore::RecordHealth( const std::string &id, const Health &h ) { for ( auto &e : eps_ ) if ( e.id == id ) { e.last = h; return; } }
-static void EpJson( std::ostringstream &o, const Endpoint &e, bool exportOnly = false ) {
+static void EpJson( std::ostringstream &o, const Endpoint &e, bool redact = false ) {   // redact: say THAT a secret exists, never its reference
 	o << "{\"id\":\"" << JsonEscape( e.id ) << "\",\"name\":\"" << JsonEscape( e.name ) << "\",\"kind\":\"" << KindName( e.kind ) << "\",\"address\":\"" << JsonEscape( e.address ) << "\",\"enabled\":" << ( e.enabled ? "true" : "false" )
-	  << ",\"tlsPin\":\"" << e.tlsPin << "\",\"pinReviewedAt\":" << e.pinReviewedAt << ",\"hasSecret\":" << ( e.secretRef.empty() ? "false" : "true" );
-	if ( !exportOnly ) o << ",\"secretRef\":\"" << JsonEscape( e.secretRef ) << "\"";
-	o << ",\"note\":\"" << JsonEscape( e.note )
+	  << ",\"tlsPin\":\"" << e.tlsPin << "\",\"pinReviewedAt\":" << e.pinReviewedAt << ",\"hasSecret\":" << ( e.secretRef.empty() ? "false" : "true" ) << ",\"secretRef\":\"" << JsonEscape( redact ? std::string() : e.secretRef ) << "\",\"note\":\"" << JsonEscape( e.note )
 	  << "\",\"last\":{\"at\":" << e.last.at << ",\"state\":\"" << JsonEscape( e.last.state ) << "\",\"rttMs\":" << e.last.rttMs << ",\"detail\":\"" << JsonEscape( e.last.detail ) << "\",\"observedPin\":\"" << JsonEscape( e.last.observedPin ) << "\"}}";
 }
 bool EndpointStore::Save() const {

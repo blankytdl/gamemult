@@ -17,7 +17,7 @@ static bool Has( const std::vector<Issue> &v, const char *code, Severity s ) { f
 
 int main() {
 	fs::path root = Tmp(), game = root / "Game", gbe = root / "gbe";
-	Put( game / "steam_api64.dll", MakePe( true, "ORIGINAL" ) ); Put( game / "steam_appid.txt", "480\n"); Put( gbe / "x64/steam_api64.dll", MakePe( true, "GBE" ) ); Put( gbe / "x86/steam_api.dll", MakePe( false, "GBE32" ) );
+	Put( game / "steam_api64.dll", MakePe( true, "ORIGINAL" ) ); Put( game / "steam_appid.txt", "480\n"); Put( gbe / "x64/steam_api64.dll", MakePe( true, "GBE" ) ); Put( gbe / "x86/steam_api.dll", MakePe( false, "GBE86" ) );   // the installer needs both bundled architectures, like the real release
 
 	// preflight
 	auto p = RunPreflight( game, gbe ); CHECK( p.canInstall, "clean game passes" ); CHECK( Has( p.issues, "ready", Severity::Info ), "ready note" ); CHECK( p.freeBytes >= p.neededBytes, "disk" );

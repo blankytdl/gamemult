@@ -33,8 +33,11 @@ std::string ResolveIPv4( const std::string &host ) {
 	return out;
 }
 
-Advert BuildAdvert( const std::string &publicHost, const std::string &publicIp, const std::vector<std::string> &lanIps, const ServerPorts &p ) {
+Advert BuildAdvert( const std::string &publicHost, const std::string &publicIp, const std::vector<std::string> &lanIps, const ServerPorts &p, const std::vector<std::string> &vlanIps ) {
 	Advert a; a.localServer = "127.0.0.1:" + std::to_string( p.http );
+	std::vector<std::string> vlan;   // External VLAN addresses: any valid unicast IPv4 (not loopback / link-local / 0.0.0.0 / multicast / broadcast), regardless of range
+	for ( auto &ip : vlanIps ) { uint32_t v; if ( !net::ParseIPv4( ip, v ) || v == 0 || net::IsLoopback( v ) || net::IsLinkLocal( v ) || ( v >> 28 ) >= 0xE ) continue; if ( std::find( vlan.begin(), vlan.end(), ip ) == vlan.end() && vlan.size() < 3 ) vlan.push_back( ip ); }
+	const bool vlanMode = !vlan.empty();
 	std::vector<std::string> lan;   // usable local addresses: private or CGNAT-range (e.g. other VPNs), never loopback / link-local / public
 	for ( auto &ip : lanIps ) { uint32_t v; if ( !net::ParseIPv4( ip, v ) || net::IsLoopback( v ) || net::IsLinkLocal( v ) ) continue; if ( !( net::IsPrivate( v ) || net::IsCgnat( v ) ) ) continue; if ( std::find( lan.begin(), lan.end(), ip ) == lan.end() && lan.size() < 3 ) lan.push_back( ip ); }
 	bool haveHost = ValidPublicHost( publicHost );
@@ -42,15 +45,16 @@ Advert BuildAdvert( const std::string &publicHost, const std::string &publicIp, 
 	std::string ip = publicIp; uint32_t pv; if ( ip.empty() && haveHost && net::ParseIPv4( publicHost, pv ) ) ip = publicHost;
 	if ( haveHost || !ip.empty() ) {
 		if ( !ip.empty() && !net::IsPublicStr( ip ) ) {
+			if ( !vlanMode )
 			a.warnings.push_back( net::IsCgnatStr( ip ) ? "Your internet provider shares one public address between many customers (CGNAT), so friends outside your own network cannot reach a session hosted on this PC. Only players on the same network or VPN can join. Ask your provider for a public address, or host from another PC." : "Your router is behind another router (double NAT), so friends outside your own network cannot reach a session hosted on this PC. Only players on the same network can join." );
 		} else if ( haveHost && ip.empty() ) {
-			a.warnings.push_back( "The public address \"" + publicHost + "\" could not be resolved; only players on the same network can join." );
+			if ( !vlanMode ) a.warnings.push_back( "The public address \"" + publicHost + "\" could not be resolved; only players on the same network can join." );
 		} else { a.publicHost = haveHost ? publicHost : ip; a.reachableFromInternet = true; }
-	} else if ( publicHost.empty() ) a.warnings.push_back( "No public address was found, so only players on the same network (or VPN) can join. Turn on UPnP in your router, or enter your public address in Settings." );
-	std::vector<std::string> hosts; if ( a.reachableFromInternet ) hosts.push_back( a.publicHost ); for ( auto &l : lan ) hosts.push_back( l );
+	} else if ( publicHost.empty() && !vlanMode ) a.warnings.push_back( "No public address was found, so only players on the same network (or VPN) can join. Turn on UPnP in your router, or enter your public address in Settings." );
+	std::vector<std::string> hosts; for ( auto &v : vlan ) hosts.push_back( v ); if ( a.reachableFromInternet ) hosts.push_back( a.publicHost ); for ( auto &l : lan ) if ( std::find( hosts.begin(), hosts.end(), l ) == hosts.end() ) hosts.push_back( l );
 	for ( auto &h : hosts ) { if ( a.inviteServers.size() < 6 ) a.inviteServers.push_back( h + ":" + std::to_string( p.http ) ); a.stun += ( a.stun.empty() ? "" : "," ) + h + ":" + std::to_string( p.stun ); }
-	if ( !hosts.empty() ) a.turn = hosts[0] + ":" + std::to_string( p.turn );
-	a.relayIp = a.reachableFromInternet ? ( ip.empty() ? "" : ip ) : ( lan.empty() ? "" : lan[0] );
+	if ( !hosts.empty() ) a.turn = ( a.reachableFromInternet ? a.publicHost : hosts[0] ) + ":" + std::to_string( p.turn );   // same rule as the relay address: public when there is one
+	a.relayIp = a.reachableFromInternet ? ( ip.empty() ? "" : ip ) : vlanMode ? vlan[0] : ( lan.empty() ? "" : lan[0] );   // a public relay address keeps internet joiners working; a VLAN-only host relays on its VLAN address
 	return a;
 }
 

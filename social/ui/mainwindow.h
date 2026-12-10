@@ -13,7 +13,7 @@
 #include <QMainWindow>
 #include <QSplitter>
 namespace gl::social {
-class ChatHeader; class Notifier;
+class ChatHeader; class Notifier; class WatchPanel; class NetworkDialog;
 class MainWindow : public QMainWindow {
 	Q_OBJECT
 public:
@@ -30,9 +30,10 @@ public:
 	bool incomingCallVisible() const { return ringBar_ && ringBar_->isVisible(); }
 	QWidget *ringBar() { return ringBar_; }
 	QString currentRoom() const { return cur_; }
+	WatchPanel *watchPanel() { return watchPanel_; }
 	RoomTree *roomTree() { return list_; }
 private:
-	Notifier *notifier_ = nullptr;
+	Notifier *notifier_ = nullptr; WatchPanel *watchPanel_ = nullptr; NetworkDialog *netDlg_ = nullptr; int lastNetReqs_ = 0; void showNetwork(); void updateWatchHeader();
 	void addFriend(); void onAttachment( const QString &attId, bool save ); void sendFiles( const QStringList &paths ); void updateCallLayout(); const Room *current() const;
 	ChatBackend *b_; RoomModel *rooms_; RoomTree *list_; OverlayManager *overlays_ = nullptr; QWidget *left_ = nullptr, *sep_ = nullptr; QList<int> savedSizes_; QWidget *ringBar_ = nullptr; QLabel *ringLbl_ = nullptr; QString ringRoom_; QLineEdit *search_; MessageView *msgs_; Composer *composer_; VoiceView *voice_; ChatHeader *header_; QWidget *chatPane_, *empty_; QSplitter *split_; QString cur_; bool chatShown_ = false;
 };

@@ -40,7 +40,8 @@ public:
 	explicit BuiltinHost( BuiltinHostOptions o ) : o_( std::move( o ) ) {}
 	~BuiltinHost() { Stop(); }
 	// publicHost: what the player typed in Settings ("" = none, trimmed here). useUpnp=false skips the router entirely.
-	bool Start( const std::string &publicHost, bool useUpnp, BuiltinHostResult &out, std::string &err );
+	// vlanIps (External VLAN): the virtual-network adapter addresses the host asked to advertise. Only those really assigned to this PC (localIPv4s) are used; the rest become a warning.
+	bool Start( const std::string &publicHost, bool useUpnp, BuiltinHostResult &out, std::string &err, const std::vector<std::string> &vlanIps = {} );
 	void Stop();                               // safe to call twice; always leaves nothing behind
 	bool Running() const { return server_ && server_->Running(); }
 	const std::string &FirewallRule() const { return rule_; }

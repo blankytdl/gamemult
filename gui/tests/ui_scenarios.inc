@@ -167,11 +167,12 @@ static void Scenarios() {
 	  EXPECT( BannerText().find( "Click Change" ) != std::string::npos && CountCalls( "\"cmd\":\"join\"" ) == 0, "asking to start a game that has no program is refused before joining: '%s'", BannerText().c_str() ); g_games[0].exe = keepExe; }
 	Auto( false );
 	Section( "control ids are unique across all pages" );
-	{ int ids[] = { S_CHATMSG, B_CHATRETRY, B_CHATSTANDALONE, L_LAN, B_LANJOIN, B_RUNDIAG, L_DIAG, E_SERVERS, E_NAME, C_TCPRELAY, B_SAVESET, S_VERSION, E_UPDURL, B_CHECKUPD, S_UPDMSG, B_APPLYUPD, E_PUBHOST }; bool dup = false; for ( size_t i = 0; i < sizeof ids / sizeof *ids; i++ ) for ( size_t k = i + 1; k < sizeof ids / sizeof *ids; k++ ) if ( ids[i] == ids[k] ) dup = true; EXPECT( !dup, "no two controls on different pages share an id (Ctl() looks them up by id)" ); }
+	{ int ids[] = { S_CHATMSG, B_CHATRETRY, B_CHATSTANDALONE, L_LAN, B_LANJOIN, B_RUNDIAG, L_DIAG, E_SERVERS, E_NAME, C_TCPRELAY, B_SAVESET, S_VERSION, E_UPDURL, B_CHECKUPD, S_UPDMSG, B_APPLYUPD, E_PUBHOST, L_VADAPT, B_VREFRESH, K_VOTHER, E_VIP, E_VPORT, B_VTEST, B_VCONNECT, B_VHOST, E_VINVITE, E_VPW, K_VAUTO, S_VVERDICT, L_VDIAG, L_VNETS, B_VNETUSE, B_VNETSAVE, B_VNETREMOVE, L_VPEERS, S_VHINT }; bool dup = false; for ( size_t i = 0; i < sizeof ids / sizeof *ids; i++ ) for ( size_t k = i + 1; k < sizeof ids / sizeof *ids; k++ ) if ( ids[i] == ids[k] ) dup = true; EXPECT( !dup, "no two controls on different pages share an id (Ctl() looks them up by id)" ); }
 	Section( "Chat tab: a sixth tab hosting the chat as a child window" );
 	{
 		const wchar_t *fakeEnv = _wgetenv( L"GL_CHAT_EXE" ); EXPECT( fakeEnv != nullptr, "the stand-in chat program must be configured (GL_CHAT_EXE)" ); std::wstring fake = fakeEnv ? fakeEnv : L""; if ( !fakeEnv ) goto chat_done;
-		{ wchar_t tb[32] = {}; TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = tb; ti.cchTextMax = 32; SendMessageW( g_tabCtl, TCM_GETITEMW, 5, (LPARAM)&ti ); EXPECT( TabCtrl_GetItemCount( g_tabCtl ) == 6 && std::wstring( tb ) == L"Chat", "six tabs, the last is Chat" ); }
+		{ wchar_t tb[32] = {}; TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = tb; ti.cchTextMax = 32; SendMessageW( g_tabCtl, TCM_GETITEMW, 5, (LPARAM)&ti ); EXPECT( TabCtrl_GetItemCount( g_tabCtl ) == 7 && std::wstring( tb ) == L"Chat", "seven tabs, Chat is the sixth" ); }
+		{ wchar_t tb[32] = {}; TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = tb; ti.cchTextMax = 32; SendMessageW( g_tabCtl, TCM_GETITEMW, 6, (LPARAM)&ti ); EXPECT( std::wstring( tb ) == L"External VLAN", "the seventh tab is External VLAN" ); }
 		auto logLines = []( const char *what ) { const wchar_t *lp = _wgetenv( L"GL_FAKE_CHAT_LOG" ); int n = 0; if ( !lp ) return -1; if ( FILE *f = _wfopen( lp, L"r" ) ) { char b[128]; while ( fgets( b, sizeof b, f ) ) if ( strstr( b, what ) ) n++; fclose( f ); } return n; };
 		auto pageVis = []( int i ) { return IsWindowVisible( g_page[i] ) != 0; };
 		EXPECT( g_chat == CS_NONE && g_chatLaunches == 0 && logLines( "start" ) == 0, "nothing is started before the tab is first opened" );
@@ -213,15 +214,33 @@ static void Scenarios() {
 		GoTab( 0 );
 	}
 	chat_done:;
+	Section( "External VLAN tab: adapters, test, connect, host, saved networks, automatic rejoin" );
+	{
+		ToIdle(); GoTab( 6 );
+		EXPECT( Until( [] { return Rows( L_VADAPT ) == 2 && Rows( L_VNETS ) == 1 && Rows( L_VPEERS ) == 1; } ), "adapters, saved network and recent peer are listed (rows=%d/%d/%d)", Rows( L_VADAPT ), Rows( L_VNETS ), Rows( L_VPEERS ) );
+		EXPECT( Cell( L_VADAPT, 0, 0 ) == "ZeroTier One [fake]" && Cell( L_VADAPT, 0, 1 ) == "ZeroTier" && Cell( L_VADAPT, 0, 3 ) == "connected" && Cell( L_VADAPT, 1, 3 ) == "disconnected", "name, provider and status are shown" );
+		EXPECT( Until( [] { return LvSel( F( L_VADAPT ) ) == 0; } ), "the recommended adapter is selected by default" );
+		Click( B_VTEST ); EXPECT( Until( [] { return BannerText().find( "Enter your friend" ) != std::string::npos; } ), "an empty address is explained, nothing is sent (banner '%s')", BannerText().c_str() ); EXPECT( CountCalls( "\"cmd\":\"vlan_test\"" ) == 0 );
+		Type( E_VIP, "10.147.17.9" ); Type( E_VPORT, "abc" ); Click( B_VTEST ); EXPECT( Until( [] { return BannerText().find( "port" ) != std::string::npos; } ), "a bad port is explained" ); EXPECT( CountCalls( "\"cmd\":\"vlan_test\"" ) == 0 ); Type( E_VPORT, "47620" );
+		Click( B_VTEST ); EXPECT( Until( [] { return T( S_VVERDICT ).find( "UDP" ) != std::string::npos; } ), "verdict shown, and it does not claim UDP works: '%s'", T( S_VVERDICT ).c_str() ); EXPECT( Rows( L_VDIAG ) == 3 && Cell( L_VDIAG, 2, 1 ) == "Info", "three steps; UDP is Info, not OK" );
+		EXPECT( CountCalls( "\"cmd\":\"vlan_test\"" ) == 1 && CountCalls( "\"text\":\"10.147.17.9\"" ) == 1 && CountCalls( "\"adapter\":\"ZeroTier One [fake]\"" ) >= 1, "the test runs from the selected adapter" );
+		Click( B_VCONNECT ); EXPECT( Until( [] { return BannerText().find( "Paste the invite" ) != std::string::npos; } ), "connecting needs the invite that proves the server is genuine" ); EXPECT( CountCalls( "\"cmd\":\"join\"" ) == 0 );
+		Type( E_VINVITE, "GL1-TEST" ); Click( B_VCONNECT ); EXPECT( Until( [] { return g_tab == 0 && Vis( L_PEERS ); } ), "after connecting the Play tab shows the session" ); EXPECT( CountCalls( "\"extraServer\":\"10.147.17.9:47620\"" ) == 1 && CountCalls( "\"invite\":\"GL1-TEST\"" ) >= 1, "the typed address is tried first" ); EXPECT( CountCalls( "\"cmd\":\"vlan_peer_note\"" ) == 1, "and remembered as a recent peer" );
+		ToIdle(); GoTab( 6 ); Until( [] { return Rows( L_VADAPT ) == 2; } ); Click( B_VHOST ); EXPECT( Until( [] { return g_tab == 0 && HostingNow(); } ), "hosting on the VPN adapter opens the session view" ); EXPECT( CountCalls( "\"vlanAdapter\":\"ZeroTier One [fake]\"" ) == 1 && CountCalls( "\"upnp\":false" ) >= 1, "the service is told the ADAPTER (it looks the address up itself); no UPnP needed" );
+		ToIdle(); GoTab( 6 ); Until( [] { return Rows( L_VNETS ) == 1; } ); SelRow( L_VNETS, 0 ); Click( B_VNETUSE ); EXPECT( Until( [] { return CountCalls( "\"invite\":\"GL1-SAVED\"" ) == 1; } ), "a saved network reconnects with its stored invite" ); ToIdle(); GoTab( 6 );
+		Until( [] { return Rows( L_VPEERS ) == 1; } ); SelRow( L_VPEERS, 0 ); { NMHDR nh{ F( L_VPEERS ), (UINT_PTR)L_VPEERS, NM_DBLCLK }; SendMessageW( g_hwnd, WM_NOTIFY, L_VPEERS, (LPARAM)&nh ); } EXPECT( Until( [] { return T( E_VIP ) == "10.147.17.50"; } ) && T( E_VPORT ) == "47620", "double-clicking a recent peer fills in its address" );
+		Type( E_VINVITE, "GL1-NEW" ); Click( B_VNETSAVE ); EXPECT( Until( [] { return CountCalls( "\"cmd\":\"vlan_network_save\"" ) == 1; } ) && CountCalls( "\"auto\":true" ) >= 1, "saving sends the invite with automatic reconnect on" );
+		SelRow( L_VNETS, 0 ); Click( B_VNETREMOVE ); EXPECT( Until( [] { return CountCalls( "\"cmd\":\"vlan_network_remove\"" ) == 1 && CountCalls( "\"id\":\"net-1\"" ) >= 1; } ), "remove sends the network id" );
+		// automatic rejoin: the service reports that a saved network's adapter is up; the window joins by itself (no tab needs to be open)
+		ToIdle(); GoTab( 0 ); int joinsBefore = CountCalls( "\"invite\":\"GL1-AUTO\"" ); Svc( Req( "_vready" ).str( "json", "[{\"id\":\"net-9\",\"name\":\"Auto LAN\",\"adapter\":\"ZeroTier One [fake]\",\"ip\":\"10.147.17.99\",\"invite\":\"GL1-AUTO\"}]" ).done() );
+		EXPECT( Until( [&] { return CountCalls( "\"invite\":\"GL1-AUTO\"" ) > joinsBefore; }, 25000 ), "a saved network whose adapter came online is rejoined automatically" );
+		Svc( "{\"cmd\":\"_vready\",\"json\":\"[]\"}" ); ToIdle();
+	}
 	Section( "done" );
 }
 static LONG WINAPI CrashFilter( EXCEPTION_POINTERS *ep ) {   // prints where a crash happened (test build only)
 	fprintf( stderr, "CRASH code=%08lx at %p, access=%p\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress, ep->ExceptionRecord->NumberParameters > 1 ? (void *)ep->ExceptionRecord->ExceptionInformation[1] : nullptr );
-	#if defined(_WIN64)
 	fprintf( stderr, "  rip=%p rcx=%p rdx=%p rax=%p\n", (void *)ep->ContextRecord->Rip, (void *)ep->ContextRecord->Rcx, (void *)ep->ContextRecord->Rdx, (void *)ep->ContextRecord->Rax );
-	#else
-	fprintf( stderr, "  eip=%p ecx=%p edx=%p eax=%p\n", (void *)ep->ContextRecord->Eip, (void *)ep->ContextRecord->Ecx, (void *)ep->ContextRecord->Edx, (void *)ep->ContextRecord->Eax );
-	#endif
 	void *fr[32]; USHORT n = CaptureStackBackTrace( 0, 32, fr, nullptr ); for ( USHORT i = 0; i < n; i++ ) fprintf( stderr, "  frame %u: %p\n", i, fr[i] ); fflush( stderr ); TerminateProcess( GetCurrentProcess(), 99 ); return EXCEPTION_EXECUTE_HANDLER;
 }
 static void StartScenarios() {

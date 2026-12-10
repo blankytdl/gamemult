@@ -524,10 +524,7 @@ func connectPair(t *testing.T, r *Running, extra map[string]any) (*snode, *snode
 func TestServiceTCPRelayTunnel(t *testing.T) {
 	skipNoSvc(t)
 	t.Run("always: relay-only session through the TLS tunnel, packets flow, UDP TURN never touched", func(t *testing.T) {
-		t.Setenv("GL_GNS_DEBUG", "msg")
-		t.Setenv("GL_SVC_DEBUG", "1")
 		r, _ := tunnelServer(t, "")
-		t.Cleanup(func() { if t.Failed() { u, c := r.TURNPackets(); t.Logf("TURN packet counters: UDP=%d TLS=%d", u, c) } })
 		H, J := connectPair(t, r, map[string]any{"tcpRelay": "always"})
 		for _, n := range []*snode{H, J} {
 			if st := status(t, n); st["relayMode"] != "tls-tunnel" {
@@ -571,15 +568,12 @@ func TestServiceTCPRelayTunnel(t *testing.T) {
 		}
 	})
 	t.Run("auto: falls back to the tunnel when the UDP TURN port does not answer", func(t *testing.T) {
-		t.Setenv("GL_GNS_DEBUG", "msg")
-		t.Setenv("GL_SVC_DEBUG", "1")
 		lip := nonLoopbackIPv4()
 		if lip == "" {
 			t.Skip("no non-loopback IPv4")
 		}
 		dead := freeUDPPort(t) // nothing listens there: stands in for a firewall dropping UDP
 		r := svcServer(t, Config{TURNAddr: lip + ":0", TURNTLSAddr: lip + ":0", RelayIP: lip, PublicTURN: fmt.Sprintf("%s:%d", lip, dead)})
-		t.Cleanup(func() { if t.Failed() { u, c := r.TURNPackets(); t.Logf("TURN packet counters: UDP=%d TLS=%d", u, c) } })
 		H, J := connectPair(t, r, map[string]any{"tcpRelay": "auto"})
 		if status(t, H)["relayMode"] != "tls-tunnel" || status(t, J)["relayMode"] != "tls-tunnel" {
 			t.Fatal("auto mode must switch to the tunnel when UDP is blocked")
