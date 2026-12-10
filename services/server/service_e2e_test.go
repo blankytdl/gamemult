@@ -147,8 +147,8 @@ func TestServiceControl(t *testing.T) {
 				t.Fatalf("%q must be refused: %v", bad, m)
 			}
 		}
-		if m := ctl(t, H, `{"cmd":"host","servers":[]}`); !isErr(m, "no servers") {
-			t.Fatalf("host without servers: %v", m)
+		if m := ctl(t, H, `{"cmd":"host","servers":[]}`); !isErr(m, "built-in server") {
+			t.Fatalf("an empty server list selects the built-in host; the test helper has no installed server binary: %v", m)
 		}
 		if m := ctl(t, H, `{"cmd":"host","servers":["`+r.HTTPAddr+`"],"profile":"no-such-game"}`); !isErr(m, "unknown game profile") {
 			t.Fatalf("unknown profile: %v", m)

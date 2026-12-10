@@ -133,7 +133,14 @@ jobs:
           cmake --build build && ctest --test-dir build --output-on-failure
       - name: "End-to-end tests (real GNS - service core, password/approval/kick, revocation, games, friends, LAN discovery)"
         working-directory: services/server
-        env: { GL_PEER: '${{ github.workspace }}/build/gl_peer', GL_VLAN_PEER: '${{ github.workspace }}/build/gl_vlan_peer', GL_AUTH_HELPER: '${{ github.workspace }}/build/gl_auth_helper', GL_SVC_PEER: '${{ github.workspace }}/build/gl_svc_peer' }
+        env:
+          GL_PEER: '${{ github.workspace }}/build/gl_peer'
+          GL_VLAN_PEER: '${{ github.workspace }}/build/gl_vlan_peer'
+          GL_AUTH_HELPER: '${{ github.workspace }}/build/gl_auth_helper'
+          GL_SVC_PEER: '${{ github.workspace }}/build/gl_svc_peer'
+          GL_SVC_DEBUG: '1'
+          GL_GNS_DEBUG: 'msg'
+          GL_TRANSPORT_DEBUG: '1'
         run: go vet ./... && go test -race -count=1 -timeout 900s ./...
   transport-test:
     runs-on: ubuntu-latest
