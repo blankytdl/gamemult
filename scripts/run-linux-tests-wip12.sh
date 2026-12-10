@@ -25,7 +25,7 @@ run() {
     res="BUILD FAILED (see $OUT/$name.build)"
     echo "--- $name build errors ---"; tail -n 80 "$OUT/$name.build"; echo "--- end $name build errors ---"
   fi
-  printf "%-22s %s\\n" "$name" "$res"
+  printf "%-22s %s\n" "$name" "$res"
   case "$res" in *" 0 failed"*) ;; *"checks, 0 failed"*) ;; *) fail=1;; esac
 }
 echo "== core (Qt-free)"
@@ -76,7 +76,7 @@ run tcp_test $T/tcp_test.cpp $C/tcp_transport.cpp $NODE $MEDIA $LIB
 echo "== Qt (offscreen)"
 B="$OUT/qt"; cmake -S social/ui -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Debug >/dev/null && ninja -C "$B" >"$OUT/qt.build" 2>&1 || { echo "Qt BUILD FAILED (see $OUT/qt.build)"; fail=1; }
 for t in nodebackend_test watchui_test voicebackend_test voiceui_test settingscentre_test cachebackend_test settingsbackend_test grouppic_test sharebackend_test shareui_test overlay_test shortcut_test; do
-  [ -x "$B/$t" ] || { printf "%-22s MISSING\\n" "$t"; fail=1; continue; }
+  [ -x "$B/$t" ] || { printf "%-22s MISSING\n" "$t"; fail=1; continue; }
   log="$OUT/$t.run"; rc=0
   QT_QPA_PLATFORM=offscreen timeout 280 "$B/$t" >"$log" 2>&1 || rc=$?
   res=$(grep -E "checks|passed" "$log" | tail -1 || true)
@@ -87,7 +87,7 @@ for t in nodebackend_test watchui_test voicebackend_test voiceui_test settingsce
     res="NO RESULT LINE (exit 0)"
     echo "--- $t output ---"; tail -n 100 "$log"; echo "--- end $t output ---"
   fi
-  printf "%-22s %s\\n" "$t" "$res"
+  printf "%-22s %s\n" "$t" "$res"
   case "$res" in *"0 failed"*) ;; *) fail=1;; esac
 done
 echo; [ $fail = 0 ] && echo "ALL GREEN" || echo "FAILURES PRESENT"; exit $fail
