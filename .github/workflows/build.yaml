@@ -382,7 +382,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y g++ libssl-dev curl binutils python3-pip
+      - run: sudo apt-get update && sudo apt-get install -y g++ libssl-dev curl binutils python3-pip p7zip-full
+      - name: Fetch pinned Windows GBE DLLs for the adopt test
+        run: scripts/fetch-gbe.sh
       - name: Two emulator instances on loopback
         run: bash compat/tests/gbe_live/run.sh
       - name: Already-patched game over a virtual network (direct, routed, control)
