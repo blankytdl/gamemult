@@ -22,7 +22,13 @@ g++ -std=c++17 -O1 -o "$B/gl_vlan_peer" "$ROOT/vlan/tests/gl_vlan_peer.cpp" "$RO
   "$ROOT/transport/src/identity.cpp" "$ROOT/transport/src/http.cpp" "$ROOT/transport/src/json.cpp" -I"$ROOT/core/include" -I"$ROOT/vlan/include" -I"$ROOT/transport/include" -I"$GNS/include" \
   -DSTEAMNETWORKINGSOCKETS_STATIC_LINK "$B/src/libGameNetworkingSockets_s.a" $(pkg-config --libs protobuf openssl) -lpthread
 g++ -std=c++17 -O1 -g -fsanitize=address,undefined -o "$B/invite_test" "$ROOT/transport/tests/invite_test.cpp" "$ROOT/transport/src/invite.cpp" "$ROOT/transport/src/identity.cpp" "$ROOT/transport/src/json.cpp" -I"$ROOT/transport/include" $(pkg-config --libs openssl)
-g++ -std=c++17 -O1 -o "$B/gl_svc_peer" "$ROOT/service/tests/gl_svc_peer.cpp" "$ROOT/service/src/service_core.cpp" "$ROOT/transport/src/serverid.cpp" "$ROOT/transport/src/lan.cpp" "$ROOT/service/src/games.cpp" "$ROOT/compat/src/compat.cpp" "$ROOT/compat/src/gbe_interfaces.cpp" "$ROOT/vlan/src/firewall.cpp" "$ROOT/core/src/engine.cpp" "$ROOT/transport/src/invite.cpp" "$ROOT/vlan/src/session.cpp" "$ROOT/vlan/src/vlan.cpp" "$ROOT/transport/src/transport.cpp" "$ROOT/transport/src/tunnel.cpp" \
+g++ -std=c++17 -O1 -o "$B/gl_svc_peer" "$ROOT/service/tests/gl_svc_peer.cpp" "$ROOT/service/src/service_core.cpp" \
+  "$ROOT/compat/src/compat_manage.cpp" "$ROOT/transport/src/endpoints.cpp" "$ROOT/transport/src/extvlan.cpp" "$ROOT/transport/src/extvlan_invite.cpp" \
+  "$ROOT/transport/src/serverid.cpp" "$ROOT/transport/src/netdiag.cpp" \
+  "$ROOT/service/src/builtin_host.cpp" "$ROOT/service/src/upnp.cpp" "$ROOT/service/src/embedded_server.cpp" \
+  "$ROOT/transport/src/lan.cpp" "$ROOT/service/src/games.cpp" "$ROOT/compat/src/compat.cpp" "$ROOT/compat/src/gbe_interfaces.cpp" \
+  "$ROOT/vlan/src/firewall.cpp" "$ROOT/core/src/engine.cpp" "$ROOT/transport/src/invite.cpp" \
+  "$ROOT/vlan/src/session.cpp" "$ROOT/vlan/src/vlan.cpp" "$ROOT/transport/src/transport.cpp" "$ROOT/transport/src/tunnel.cpp" \
   "$ROOT/transport/src/identity.cpp" "$ROOT/transport/src/http.cpp" "$ROOT/transport/src/json.cpp" -I"$ROOT/service/include" -I"$ROOT/compat/include" -I"$ROOT/core/include" -I"$ROOT/vlan/include" -I"$ROOT/transport/include" -I"$GNS/include" \
   -DSTEAMNETWORKINGSOCKETS_STATIC_LINK "$B/src/libGameNetworkingSockets_s.a" $(pkg-config --libs protobuf openssl) -lpthread
 (cd "$ROOT" && "$B/invite_test" pkg/invite/testdata/vectors.json)
