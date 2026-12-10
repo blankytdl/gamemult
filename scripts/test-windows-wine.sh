@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."; ROOT="$PWD"; b="$(cd "${1:-build-mingw}" && pwd)"; WINE
 export WINEPREFIX="${WINEPREFIX:-$HOME/.cache/gamelink-wineprefix}"; mkdir -p "$WINEPREFIX"; chmod 700 "$WINEPREFIX"; SERVER="$(dirname "$WINE")/wineserver"; [ -x "$SERVER" ] || SERVER="$(command -v wineserver)"
 UI_LOG=${UI_LOG:-}
 wine() { env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 GL_CHAT_EXE="Z:${b//\//\\}\\gl_fake_chat.exe" GL_FAKE_CHAT_LOG="Z:/tmp/gl-fake-chat.log" GAMELINK_PIPE='\\.\pipe\GLTest' GAMELINK_GUI_CONFIG="Z:${GUI_CFG//\//\\}" GL_UI_TEST_LOG="${UI_LOG:-}" "$WINE" "$@"; }
-winet() { local t=$1; shift; timeout "$t" env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 GL_CHAT_EXE="Z:${b//\//\\}\\gl_fake_chat.exe" GL_FAKE_CHAT_LOG="Z:/tmp/gl-fake-chat.log" GAMELINK_PIPE='\\.\pipe\GLTest' GAMELINK_GUI_CONFIG="Z:${GUI_CFG//\//\\}" GL_UI_TEST_LOG="${UI_LOG:-}" "$WINE" "$@"; }   # like wine(), but usable with timeout
+winet() { local t=$1; shift; timeout "$t" env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 GL_NO_AUTOCHAT=1 GL_CHAT_EXE="Z:${b//\//\\}\\gl_fake_chat.exe" GL_FAKE_CHAT_LOG="Z:/tmp/gl-fake-chat.log" GAMELINK_PIPE='\\.\pipe\GLTest' GAMELINK_GUI_CONFIG="Z:${GUI_CFG//\//\\}" GL_UI_TEST_LOG="${UI_LOG:-}" "$WINE" "$@"; }   # like wine(), but usable with timeout
 kill_wine() { env -i WINEPREFIX="$WINEPREFIX" "$SERVER" -k 2>/dev/null; env -i WINEPREFIX="$WINEPREFIX" "$SERVER" -w 2>/dev/null; }
 rm -f /tmp/.X96-lock /tmp/.X11-unix/X96; (Xvfb :96 -screen 0 1280x900x24 >/dev/null 2>&1 </dev/null &); sleep 2
 fail=0
