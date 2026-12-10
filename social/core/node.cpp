@@ -96,10 +96,11 @@ void Node::OnAuth( Link &l, const Envelope &e, const Json &body ) {
 	if ( e.from == me_ ) { if ( !l.addr.empty() ) selfAddrs_.insert( l.addr ); CloseLink( l.id, "that is us" ); return; } if ( !l.expectKey.empty() && l.expectKey != e.from ) { CloseLink( l.id, "wrong key at that address" ); return; }
 	l.key = e.from; l.authed = true;
 	Contact &c = contacts_[l.key]; c.key = l.key; std::string nm = CleanName( body.str( "name" ) ); if ( !nm.empty() ) c.name = nm; if ( auto *p = body.get( "pfp" ) ) RegisterPfp( l.key, *p );
-	// A discovered peer can be the TCP initiator or the acceptor. Both ends create the same
-	// direct room after identity authentication; relying on l.addr misses the acceptor side.
-	if ( l.expectKey.empty() ) {
-		if ( !l.addr.empty() ) c.addr = l.addr;   // keep the service-discovered address when this side dialled
+	// Only a connection explicitly dialled from the GameLink session peer list creates
+	// an automatic direct room. Arbitrary authenticated incoming peers (or test/raw clients)
+	// must not create rooms just by completing the identity handshake.
+	if ( !l.addr.empty() && l.expectKey.empty() ) {
+		c.addr = l.addr;   // remember the service-discovered address
 		std::string dm = DmRoomId( me_, l.key );
 		if ( !rooms_.count( dm ) ) { StoredRoom r; r.id = dm; r.members = { me_, l.key }; rooms_[dm] = r; SaveRoomsFile(); }
 	}
