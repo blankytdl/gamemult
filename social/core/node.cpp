@@ -95,15 +95,33 @@ void Node::OnAuth( Link &l, const Envelope &e, const Json &body ) {
 	if ( !l.sentAuth || body.str( "nonce" ) != l.nonceMine ) { CloseLink( l.id, "auth does not answer our nonce" ); return; }   // a replayed auth from another session fails here
 	if ( e.from == me_ ) { if ( !l.addr.empty() ) selfAddrs_.insert( l.addr ); CloseLink( l.id, "that is us" ); return; } if ( !l.expectKey.empty() && l.expectKey != e.from ) { CloseLink( l.id, "wrong key at that address" ); return; }
 	l.key = e.from; l.authed = true;
-	if ( !l.addr.empty() && l.expectKey.empty() ) {   // we found them by address (the service's people list): remember where, and give them a chat so they show up
-		Contact &dc = contacts_[l.key]; dc.key = l.key; dc.addr = l.addr; std::string dm = DmRoomId( me_, l.key );
+	Contact &c = contacts_[l.key]; c.key = l.key; std::string nm = CleanName( body.str( "name" ) ); if ( !nm.empty() ) c.name = nm; if ( auto *p = body.get( "pfp" ) ) RegisterPfp( l.key, *p );
+	// A discovered peer can be the TCP initiator or the acceptor. Both ends create the same
+	// direct room after identity authentication; relying on l.addr misses the acceptor side.
+	if ( l.expectKey.empty() ) {
+		if ( !l.addr.empty() ) c.addr = l.addr;   // keep the service-discovered address when this side dialled
+		std::string dm = DmRoomId( me_, l.key );
 		if ( !rooms_.count( dm ) ) { StoredRoom r; r.id = dm; r.members = { me_, l.key }; rooms_[dm] = r; SaveRoomsFile(); }
-	} auto old = keyLink_.find( l.key ); int oldId = old != keyLink_.end() ? old->second : 0; keyLink_[l.key] = l.id;
-	Contact &c = contacts_[l.key]; c.key = l.key; std::string nm = CleanName( body.str( "name" ) ); if ( !nm.empty() ) c.name = nm; if ( auto *p = body.get( "pfp" ) ) RegisterPfp( l.key, *p ); SaveContacts();
+	}
+	SaveContacts();
+	// Both peers may discover each other and dial at the same time. Pick the same physical
+	// TCP connection at both ends: the lexicographically smaller identity keeps its outgoing
+	// connection, while the larger identity keeps the corresponding incoming connection.
+	auto old = keyLink_.find( l.key ); int oldId = old != keyLink_.end() ? old->second : 0;
+	if ( oldId && oldId != l.id ) {
+		auto o = links_.find( oldId );
+		if ( o != links_.end() ) {
+			const bool preferOutgoing = me_ < l.key;
+			const bool oldPreferred = o->second.outgoing == preferOutgoing;
+			const bool newPreferred = l.outgoing == preferOutgoing;
+			if ( oldPreferred && !newPreferred ) { CloseLink( l.id, "duplicate simultaneous connection" ); return; }
+			o->second.authed = false; tr_.Close( oldId ); links_.erase( o );
+		}
+	}
+	keyLink_[l.key] = l.id;
 	std::string k = l.key; Emit( [this, k] { if ( ev_.presence ) ev_.presence( k, true ); if ( ev_.profile ) ev_.profile( k ); if ( ev_.rooms ) ev_.rooms(); } );
-	if ( oldId && oldId != l.id ) { auto o = links_.find( oldId ); if ( o != links_.end() ) { o->second.authed = false; tr_.Close( oldId ); links_.erase( o ); } }   // two connections crossed: keep the newest
 	FlushOutbox( k ); SendRoomPicsTo( k ); CallLinkBack( k ); ResendWatchTo( k );
-	if ( net_ ) { std::string a = l.addr; if ( a.empty() ) { auto c = contacts_.find( k ); if ( c != contacts_.end() ) a = c->second.addr; } net_->PeerUp( k, a ); }
+	if ( net_ ) { std::string a = l.addr; if ( a.empty() ) { auto contact = contacts_.find( k ); if ( contact != contacts_.end() ) a = contact->second.addr; } net_->PeerUp( k, a ); }
 }
 void Node::EnsureLink( const std::string &key ) {
 	if ( LinkOf( key ) ) return; auto c = contacts_.find( key ); if ( c == contacts_.end() || c->second.addr.empty() ) return;
