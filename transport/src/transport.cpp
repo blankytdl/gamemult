@@ -69,9 +69,18 @@ bool Transport::Provision( std::string &err ) {
 				if ( want ) { auto tn = std::make_unique<UdpTlsTunnel>(); std::string terr; if ( tn->Start( tlsHost, tlsPort, caPubHex_, terr ) ) tunnel_ = std::move( tn ); else { lastTunnelError_ = terr; if ( o_.tcpRelay == "always" ) { err = "TCP relay unavailable: " + terr; return false; } } }
 			}
 			if ( tunnel_ ) { srv = "turn:127.0.0.1:" + std::to_string( tunnel_->LocalPort() ); relayForced_ = true; }
-			u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_ServerList, srv.c_str() );
-			u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_UserList, j.str( "username" ).c_str() );
-			u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_PassList, j.str( "password" ).c_str() );
+			const bool turnServerSet = u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_ServerList, srv.c_str() );
+			const bool turnUserSet = u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_UserList, j.str( "username" ).c_str() );
+			const bool turnPassSet = u->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_PassList, j.str( "password" ).c_str() );
+			char configuredTurn[512] = {};
+			size_t configuredTurnBytes = sizeof( configuredTurn );
+			ESteamNetworkingConfigDataType configuredTurnType = k_ESteamNetworkingConfig_String;
+			const auto turnRead = u->GetConfigValue( k_ESteamNetworkingConfig_P2P_TURN_ServerList, k_ESteamNetworkingConfig_Global, 0, &configuredTurnType, configuredTurn, &configuredTurnBytes );
+			if ( getenv( "GL_TRANSPORT_DEBUG" ) ) fprintf( stderr, "[transport] TURN config server=%s set(server/user/pass)=%d/%d/%d read=%d value=%s tunnel=%d\\n", srv.c_str(), turnServerSet, turnUserSet, turnPassSet, (int)turnRead, configuredTurn, tunnel_ != nullptr );
+			if ( !turnServerSet || !turnUserSet || !turnPassSet || turnRead < 0 || srv != configuredTurn ) {
+				err = "GameNetworkingSockets rejected the TURN relay configuration";
+				return false;
+			}
 		}
 	}
 	return true;

@@ -15,10 +15,26 @@ fail=0
 echo "== C++ unit tests (Windows builds under Wine)"
 for t in invite_test identity_test vlan_test firewall_test update_test games_test compat_test lan_test; do
   args=""; case $t in update_test) args=pkg/update/testdata/vectors.json;; lan_test) args=pkg/lan/testdata/vectors.json;; invite_test) args=pkg/invite/testdata/vectors.json;; esac
-  out=$(timeout 120 env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 "$WINE" "$b/$t.exe" $args 2>&1 </dev/null | tr -d '\r' | grep -E "checks|FAIL" | tail -3); echo "$t: $out"; echo "$out" | grep -q " 0 failed" || fail=1
+  log="/tmp/gl-wine-$t.log"; rc=0
+  timeout 120 env -i PATH=/usr/bin:/bin HOME="$HOME" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all DISPLAY=:96 "$WINE" "$b/$t.exe" $args >"$log" 2>&1 </dev/null || rc=$?
+  out=$(tr -d '\r' <"$log" | grep -E "checks|FAIL" | tail -3 || true)
+  echo "$t (exit $rc): $out"
+  if [ "$rc" -ne 0 ] || ! echo "$out" | grep -q " 0 failed"; then
+    echo "--- $t diagnostic output ---"; tail -n 80 "$log"; echo "--- end $t diagnostic output ---"
+    fail=1
+  fi
 done
 echo "== native window scenarios (fake service)"
-GUI_CFG=/tmp/gl-gui-test.json; rm -f /tmp/gl-fake-chat.log; echo '{"servers":["relay.example.ir:8443"],"name":"Alice","tcpRelay":"auto","autoPlay":false}' > "$GUI_CFG"; kill_wine
+GUI_CFG=/tmp/gl-gui-test.json; UI_LOG=/tmp/gl-gamelink-uitest.log
+rm -f /tmp/gl-fake-chat.log "$UI_LOG"
+echo '{"servers":["relay.example.ir:8443"],"name":"Alice","tcpRelay":"auto","autoPlay":false}' > "$GUI_CFG"; kill_wine
 (wine "$b/gl_fake_service.exe" >/dev/null 2>&1 </dev/null &); sleep 4
-out=$(winet 150 "$b/gamelink_uitest.exe" 2>&1 </dev/null | tr -d '\r'); echo "$out" | grep -E "FAIL|checks|CRASH"; echo "$out" | grep -q " 0 failed" || fail=1
+rc=0; winet 150 "$b/gamelink_uitest.exe" >"$UI_LOG" 2>&1 </dev/null || rc=$?
+out=$(tr -d '\r' <"$UI_LOG" | grep -E "FAIL|checks|CRASH" || true)
+echo "gamelink_uitest (exit $rc): $out"
+if [ "$rc" -ne 0 ] || ! echo "$out" | grep -q " 0 failed"; then
+  echo "--- native window diagnostic output ---"; tail -n 120 "$UI_LOG"; echo "--- end native window diagnostic output ---"
+  [ -f /tmp/gl-fake-chat.log ] && { echo "--- fake chat log ---"; tail -n 60 /tmp/gl-fake-chat.log; echo "--- end fake chat log ---"; }
+  fail=1
+fi
 kill_wine; pkill -x Xvfb; exit $fail
