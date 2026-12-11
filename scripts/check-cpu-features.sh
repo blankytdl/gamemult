@@ -22,7 +22,15 @@ DEFAULT_ALLOW='(avx|rsaz|ChaCha20|poly1305|sha[0-9]|aesni|aes_|ecp_nistz|bn_|mul
 # GL_DISPATCH_ALLOW overrides which function names count as run-time-dispatched. For libvpx (built WITHOUT AVX2/AVX-512 on purpose) set it to '^$' so that no
 # function is excused: any AVX2/FMA/BMI/AVX-512 instruction in it is then reported (a function merely NAMED *_avx2 must not hide a real one).
 awk -v allow="${GL_DISPATCH_ALLOW:-$DEFAULT_ALLOW}" '
-  /^[0-9a-f]+ <.*>:$/ { fn=$2; gsub(/[<>:]/,"",fn); next }
+  # An archive contains many COFF object members; reset the current function at each member.
+  /: file format / { fn=""; next }
+  # COFF local assembly labels (for example OpenSSL L$loop40) are not functions.
+  # Keep their enclosing function so runtime-dispatched OpenSSL assembly stays classified correctly.
+  /^[0-9a-f]+ <.*>:$/ {
+    candidate=$2; gsub(/[<>:]/,"",candidate)
+    if (candidate !~ /^L\$/) fn=candidate
+    next
+  }
   { cls = (fn ~ allow) ? "dispatched" : "other" }
   /zmm/ { k["avx512"]++; if (cls=="other") { o["avx512"]++; fo[fn]++ } }
   /ymm/ && /[\t ]vp(add|sub|and|or|xor|cmp|min|max|mul|shuf|perm|broadcast|gather|sll|srl|sra|blend|pack|unpck|abs|sign|avg|alignr|movmsk|insert|extract)/ { k["avx2"]++; if (cls=="other") { o["avx2"]++; fo[fn]++ } }
