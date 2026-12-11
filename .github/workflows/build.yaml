@@ -46,28 +46,40 @@ jobs:
         with: { name: gamelink-server, path: dist/ }
   compat:
     runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev p7zip-full binutils
       - name: Fetch pinned GBE (SHA-256 verified)
         run: scripts/fetch-gbe.sh
       - name: Build and run compat tests (fake games + real GBE DLLs)
         run: |
-          g++ -std=c++17 -O1 -o compat_test compat/tests/compat_test.cpp compat/src/compat.cpp compat/src/gbe_interfaces.cpp \
+          sccache g++ -std=c++17 -O1 -o compat_test compat/tests/compat_test.cpp compat/src/compat.cpp compat/src/gbe_interfaces.cpp \
             transport/src/identity.cpp transport/src/json.cpp -Icompat/include -Itransport/include -lcrypto
           GBE_DIR=compat/gbe ./compat_test
       - name: CPU feature report (informational; stock GBE needs an AVX1-only machine test)
         run: scripts/check-cpu-features.sh compat/gbe/x64/steam_api64.dll || true
   vlan:
     runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - run: sudo apt-get update && sudo apt-get install -y build-essential g++-mingw-w64-x86-64
       - name: Core tests (ASan/UBSan, fuzz) and firewall tests
         run: |
-          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o vlan_test vlan/tests/vlan_test.cpp vlan/src/vlan.cpp transport/src/json.cpp -Ivlan/include -Itransport/include
+          sccache g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o vlan_test vlan/tests/vlan_test.cpp vlan/src/vlan.cpp transport/src/json.cpp -Ivlan/include -Itransport/include
           ./vlan_test
-          g++ -std=c++17 -O1 -fsanitize=address,undefined -o firewall_test vlan/tests/firewall_test.cpp vlan/src/firewall.cpp -Ivlan/include
+          sccache g++ -std=c++17 -O1 -fsanitize=address,undefined -o firewall_test vlan/tests/firewall_test.cpp vlan/src/firewall.cpp -Ivlan/include
           ./firewall_test
       - name: Windows compile check (adapter, firewall, core)
         run: |
@@ -86,8 +98,14 @@ jobs:
     # tests and the native window driven against a fake service. Wine cannot run two GNS peers against each other, so networking
     # between peers is covered by the Linux jobs and (when it runs) the native Windows job.
     runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 cmake ninja-build protobuf-compiler binutils-mingw-w64-x86-64 nsis p7zip-full zip wine64 xvfb patch perl
@@ -114,8 +132,14 @@ jobs:
           path: dist/*
   cmake-linux:
     runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
       - run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch binutils
@@ -126,11 +150,11 @@ jobs:
           git clone https://github.com/zpostfacto/vjson.git /tmp/gns/src/external/vjson
           git -C /tmp/gns/src/external/vjson checkout 2533ddd055e2cd61d44a5e6b8743acb9a33bfd5c
           patch -p1 -d /tmp/gns < third_party/patches/0001-require-trusted-certs.patch
-          cmake -G Ninja -S /tmp/gns -B /tmp/gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/gns-install -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DCMAKE_CXX_FLAGS=-DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS
+          cmake -G Ninja -S /tmp/gns -B /tmp/gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/gns-install -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DCMAKE_CXX_FLAGS=-DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS
           cmake --build /tmp/gns-build && cmake --install /tmp/gns-build
       - name: Build GameLink and run the C++ tests
         run: |
-          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/tmp/gns-install
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/tmp/gns-install -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build build && ctest --test-dir build --output-on-failure
       - name: "End-to-end tests (real GNS - service core, password/approval/kick, revocation, games, friends, LAN discovery)"
         working-directory: services/server
@@ -145,8 +169,15 @@ jobs:
         run: go vet ./... && go test -race -count=1 -timeout 900s ./...
   transport-test:
     runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      CXX: "sccache g++"
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
       - run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch
@@ -159,6 +190,7 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
+      SCCACHE_GHA_ENABLED: "true"
       GNS_SHA: d534c19aa760df3fb75fd20db13ba1932b8a5463
       VJSON_SHA: 2533ddd055e2cd61d44a5e6b8743acb9a33bfd5c
       TRIPLET: x64-windows-static
@@ -168,6 +200,10 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
       - uses: ilammy/msvc-dev-cmd@v1
@@ -190,6 +226,7 @@ jobs:
           TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake -G Ninja -S gns -B gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/gns-install" \
             -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DVCPKG_MANIFEST_MODE=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL \
             -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON \
             -DCMAKE_CXX_FLAGS="/arch:AVX /DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS /EHsc"
@@ -211,7 +248,7 @@ jobs:
           VER="${GITHUB_REF_NAME#v}"; case "$GITHUB_REF" in refs/tags/v*) ;; *) VER="0.0.0-dev";; esac
           echo "VER=$VER" >> "$GITHUB_ENV"
           cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DVCPKG_MANIFEST_MODE=OFF -DGL_VERSION="$VER" \
-            -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON
+            -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build build
           ctest --test-dir build --output-on-failure
       - name: Build built-in server (Windows)
@@ -289,7 +326,8 @@ jobs:
           cmake -G Ninja -S opus-src -B opus-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL \
             -DOPUS_BUILD_SHARED_LIBRARY=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF \
             -DOPUS_X86_MAY_HAVE_AVX2=OFF -DOPUS_X86_PRESUME_AVX2=OFF \
-            -DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF -DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF -DCMAKE_INSTALL_PREFIX="$WS/opus-install"
+            -DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF -DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF -DCMAKE_INSTALL_PREFIX="$WS/opus-install" \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build opus-build && cmake --install opus-build
           ls opus-install/include/opus/opus.h opus-install/lib/opus.lib
       - name: "Chat dependency: MSYS2 (only runs libvpx's configure and make)"
@@ -340,11 +378,16 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true
     env:
+      SCCACHE_GHA_ENABLED: "true"
       GNS_SHA: d534c19aa760df3fb75fd20db13ba1932b8a5463
       VJSON_SHA: 2533ddd055e2cd61d44a5e6b8743acb9a33bfd5c
       TRIPLET: x86-windows-static
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - uses: ilammy/msvc-dev-cmd@v1
         with: { arch: x86 }
       - name: Dependencies
@@ -361,6 +404,7 @@ jobs:
           TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake -G Ninja -S gns -B gns-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/gns-install" \
             -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DVCPKG_MANIFEST_MODE=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL \
             -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON \
             -DCMAKE_CXX_FLAGS="/arch:AVX /DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS /EHsc"
@@ -370,15 +414,22 @@ jobs:
         run: |
           TC="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC" -DVCPKG_TARGET_TRIPLET=$TRIPLET -DVCPKG_MANIFEST_MODE=OFF \
-            -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON
+            -DCMAKE_PREFIX_PATH="$PWD/gns-install" -DProtobuf_USE_STATIC_LIBS=ON -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build build && ctest --test-dir build --output-on-failure
   chat-linux:
     # The chat (Qt 6) and every test of voice, screen sharing, settings, transfers, audio enhancement, compatibility and endpoints on Linux, with the distribution's
     # Qt 6.4 (the version this work was developed with). Core tests run under AddressSanitizer + UBSan; the Qt tests run with the offscreen platform.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      CXX: "sccache g++"
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - run: sudo apt-get update && sudo apt-get install -y g++ cmake ninja-build libssl-dev libopus-dev libvpx-dev qt6-base-dev qt6-multimedia-dev libgl1-mesa-dev libpulse-dev p7zip-full binutils python3 g++-mingw-w64-x86-64 mpv vlc-bin vlc-plugin-base
       - name: Fetch pinned GBE (SHA-256 verified; the compat tests also run against the real DLLs)
         run: scripts/fetch-gbe.sh
@@ -403,8 +454,15 @@ jobs:
     # namespaces: directly linked, and routed where broadcasts cannot cross (like the virtual adapter). Needs root for network namespaces.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      CXX: "sccache g++"
     steps:
       - uses: actions/checkout@v4
+      - name: Setup shared C/C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.16.0
       - run: sudo apt-get update && sudo apt-get install -y g++ libssl-dev curl binutils python3-pip p7zip-full
       - name: Fetch pinned Windows GBE DLLs for the adopt test
         run: scripts/fetch-gbe.sh

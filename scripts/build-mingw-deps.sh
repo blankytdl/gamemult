@@ -13,7 +13,7 @@ if [ ! -f "$PFX/lib/libcrypto.a" ]; then
 fi
 if [ ! -f "$PFX/lib/libprotobuf.a" ]; then
   curl -fsSL -o "$W/protobuf.tgz" "https://codeload.github.com/protocolbuffers/protobuf/tar.gz/refs/tags/$PROTOBUF_TAG"; tar xzf "$W/protobuf.tgz" -C "$W"
-  cmake -G Ninja -S "$W"/protobuf-*/cmake -B "$W/pb-build" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw-w64-x86_64.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PFX" -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_PROTOC_BINARIES=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF -Dprotobuf_MSVC_STATIC_RUNTIME=OFF -Dprotobuf_WITH_ZLIB=OFF -Dprotobuf_BUILD_LIBPROTOC=OFF
+  cmake -G Ninja -S "$W"/protobuf-*/cmake -B "$W/pb-build" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw-w64-x86_64.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PFX" -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_PROTOC_BINARIES=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -Dprotobuf_BUILD_SHARED_LIBS=OFF -Dprotobuf_MSVC_STATIC_RUNTIME=OFF -Dprotobuf_WITH_ZLIB=OFF -Dprotobuf_BUILD_LIBPROTOC=OFF
   cmake --build "$W/pb-build" && cmake --install "$W/pb-build"
 fi
 if [ ! -f "$PFX/lib/libGameNetworkingSockets_s.a" ]; then
@@ -21,7 +21,7 @@ if [ ! -f "$PFX/lib/libGameNetworkingSockets_s.a" ]; then
   git clone -q https://github.com/zpostfacto/vjson.git "$W/gns/src/external/vjson"; git -C "$W/gns/src/external/vjson" checkout -q "$VJSON_SHA"
   patch -p1 -s -d "$W/gns" < third_party/patches/0001-require-trusted-certs.patch
   cmake -G Ninja -S "$W/gns" -B "$W/gns-build" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw-w64-x86_64.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PFX" \
-    -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON -DProtobuf_PROTOC_EXECUTABLE="$(command -v protoc)" \
+    -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DENABLE_ICE=ON -DUSE_CRYPTO=OpenSSL -DBUILD_STATIC_LIB=ON -DBUILD_SHARED_LIB=OFF -DProtobuf_USE_STATIC_LIBS=ON -DProtobuf_PROTOC_EXECUTABLE="$(command -v protoc)" \
     "-DCMAKE_CXX_FLAGS=-DSTEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS -mavx"
   cmake --build "$W/gns-build" && cmake --install "$W/gns-build"
 fi

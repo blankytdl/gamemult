@@ -17,7 +17,7 @@ for /f "tokens=1,2 delims=." %%a in ('"%QT%\bin\qmake.exe" -query QT_VERSION') d
 if not "%QMAJ%"=="6" ( echo Qt 6 is required, found %QMAJ%.%QMIN%. & exit /b 1 )
 if %QMIN% LSS 5 ( echo Qt 6.5 or newer is required ^(screen capture^), found %QMAJ%.%QMIN%. & exit /b 1 )
 echo Qt %QMAJ%.%QMIN%, OpenSSL "%SSL%", Opus "%OPUS%", libvpx "%VPX%"
-cmake -S social\ui -B build\chat-obj -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="%QT%;%OPUS%;%VPX%" -DVPX_ROOT="%VPX%" -DOPENSSL_ROOT_DIR="%SSL%" || exit /b 1
+cmake -S social\ui -B build\chat-obj -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="%QT%;%OPUS%;%VPX%" -DVPX_ROOT="%VPX%" -DOPENSSL_ROOT_DIR="%SSL%" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache || exit /b 1
 cmake --build build\chat-obj --target gamelink-chat || exit /b 1
 if exist build\chat rmdir /s /q build\chat
 mkdir build\chat || exit /b 1
