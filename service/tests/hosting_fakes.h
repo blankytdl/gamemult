@@ -14,7 +14,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-typedef SOCKET sock_t; static void closesock( sock_t s ) { closesocket( s ); }
+typedef SOCKET sock_t; static void closesock( sock_t s ) { if ( s != INVALID_SOCKET ) closesocket( s ); }
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -25,8 +25,20 @@ typedef int sock_t; static void closesock( sock_t s ) { close( s ); }
 #define INVALID_SOCKET (-1)
 #endif
 using namespace gl::svc;
+#ifdef _WIN32
+// The hosting fakes create sockets before the production UPnP/HTTP clients run.
+// Initialize Winsock here as well, or socket() returns INVALID_SOCKET and FD_SET
+// on that value corrupts the test process on Windows.
+static bool EnsureTestWinsock() {
+	static const bool ready = [] { WSADATA d{}; return WSAStartup( MAKEWORD( 2, 2 ), &d ) == 0; }();
+	return ready;
+}
+#endif
 // ---------- tiny socket helpers ----------
 static sock_t BindLoopback( int type, int &port ) {
+#ifdef _WIN32
+	if ( !EnsureTestWinsock() ) { port = 0; return INVALID_SOCKET; }
+#endif
 	sock_t s = socket( AF_INET, type, 0 ); if ( s == INVALID_SOCKET ) return s;
 	int one = 1; setsockopt( s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof( one ) );
 	sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl( 0x7F000001 ); a.sin_port = 0;
@@ -36,7 +48,7 @@ static sock_t BindLoopback( int type, int &port ) {
 	return s;
 }
 static int FreePort( int type ) { int p = 0; sock_t s = BindLoopback( type, p ); if ( s != INVALID_SOCKET ) closesock( s ); return p; }
-static bool Readable( sock_t s, int ms ) { fd_set f; FD_ZERO( &f ); FD_SET( s, &f ); timeval tv{ ms / 1000, ( ms % 1000 ) * 1000 }; return select( (int)s + 1, &f, nullptr, nullptr, &tv ) > 0; }
+static bool Readable( sock_t s, int ms ) { if ( s == INVALID_SOCKET ) return false; fd_set f; FD_ZERO( &f ); FD_SET( s, &f ); timeval tv{ ms / 1000, ( ms % 1000 ) * 1000 }; return select( (int)s + 1, &f, nullptr, nullptr, &tv ) > 0; }
 static void Send( sock_t c, const std::string &s ) { size_t o = 0; while ( o < s.size() ) { int n = send( c, s.data() + o, (int)( s.size() - o ), 0 ); if ( n <= 0 ) break; o += n; } }
 // Reads one HTTP request (headers + Content-Length body).
 static std::string ReadRequest( sock_t c ) {
@@ -71,9 +83,9 @@ class FakeRouter {
 public:
 	explicit FakeRouter( RouterCfg c ) : cfg_( c ) {
 		udp_ = BindLoopback( SOCK_DGRAM, udpPort_ ); tcp_ = BindLoopback( SOCK_STREAM, tcpPort_ );
-		th_ = std::thread( [this] { Loop(); } );
+		if ( udp_ != INVALID_SOCKET || tcp_ != INVALID_SOCKET ) th_ = std::thread( [this] { Loop(); } );
 	}
-	~FakeRouter() { stop_ = true; th_.join(); closesock( udp_ ); closesock( tcp_ ); }
+	~FakeRouter() { stop_ = true; if ( th_.joinable() ) th_.join(); closesock( udp_ ); closesock( tcp_ ); }
 	std::string Ssdp() const { return "127.0.0.1:" + std::to_string( udpPort_ ); }
 	int TcpPort() const { return tcpPort_; }
 	std::map<std::string, int> Maps() { std::lock_guard<std::mutex> g( mu_ ); return maps_; }
@@ -83,9 +95,18 @@ public:
 private:
 	void Loop() {
 		while ( !stop_ ) {
-			fd_set f; FD_ZERO( &f ); FD_SET( udp_, &f ); FD_SET( tcp_, &f ); timeval tv{ 0, 50000 };
-			if ( select( (int)std::max( udp_, tcp_ ) + 1, &f, nullptr, nullptr, &tv ) <= 0 ) continue;
-			if ( FD_ISSET( udp_, &f ) ) {
+			fd_set f; FD_ZERO( &f );
+			if ( udp_ != INVALID_SOCKET ) FD_SET( udp_, &f );
+			if ( tcp_ != INVALID_SOCKET ) FD_SET( tcp_, &f );
+			timeval tv{ 0, 50000 };
+#ifdef _WIN32
+			int ready = select( 0, &f, nullptr, nullptr, &tv );
+#else
+			sock_t maxSocket = std::max( udp_, tcp_ );
+			int ready = select( maxSocket + 1, &f, nullptr, nullptr, &tv );
+#endif
+			if ( ready <= 0 ) continue;
+			if ( udp_ != INVALID_SOCKET && FD_ISSET( udp_, &f ) ) {
 				char b[2048]; sockaddr_in from{}; socklen_t fl = sizeof( from ); int n = recvfrom( udp_, b, sizeof( b ), 0, (sockaddr *)&from, &fl );
 				if ( n > 0 && !cfg_.silent && std::string( b, n ).find( "M-SEARCH" ) != std::string::npos ) {
 					std::string loc = cfg_.location.empty() ? "http://127.0.0.1:" + std::to_string( tcpPort_ ) + "/desc.xml" : cfg_.location;
@@ -93,7 +114,7 @@ private:
 					sendto( udp_, r.data(), (int)r.size(), 0, (sockaddr *)&from, fl );
 				}
 			}
-			if ( FD_ISSET( tcp_, &f ) ) { sock_t c = accept( tcp_, nullptr, nullptr ); if ( c != INVALID_SOCKET ) { Serve( c ); closesock( c ); } }
+			if ( tcp_ != INVALID_SOCKET && FD_ISSET( tcp_, &f ) ) { sock_t c = accept( tcp_, nullptr, nullptr ); if ( c != INVALID_SOCKET ) { Serve( c ); closesock( c ); } }
 		}
 	}
 	void Serve( sock_t c ) {
@@ -135,8 +156,8 @@ static UpnpOptions Opt( const FakeRouter &r, int ms = 1500 ) { UpnpOptions o; o.
 // ---------- fake /v1/ping server (stands in for gamelink-server) ----------
 class PingServer {
 public:
-	explicit PingServer( int port = 0 ) { s_ = BindLoopback( SOCK_STREAM, port_ ); (void)port; th_ = std::thread( [this] { while ( !stop_ ) { if ( !Readable( s_, 50 ) ) continue; sock_t c = accept( s_, nullptr, nullptr ); if ( c == INVALID_SOCKET ) continue; ReadRequest( c ); Send( c, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong" ); closesock( c ); } } ); }
-	~PingServer() { stop_ = true; th_.join(); closesock( s_ ); }
+	explicit PingServer( int port = 0 ) { s_ = BindLoopback( SOCK_STREAM, port_ ); (void)port; if ( s_ != INVALID_SOCKET ) th_ = std::thread( [this] { while ( !stop_ ) { if ( !Readable( s_, 50 ) ) continue; sock_t c = accept( s_, nullptr, nullptr ); if ( c == INVALID_SOCKET ) continue; ReadRequest( c ); Send( c, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong" ); closesock( c ); } } ); }
+	~PingServer() { stop_ = true; if ( th_.joinable() ) th_.join(); closesock( s_ ); }
 	int Port() const { return port_; }
 private:
 	sock_t s_; int port_ = 0; std::thread th_; std::atomic<bool> stop_{ false };

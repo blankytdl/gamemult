@@ -3,6 +3,7 @@
 #include "../netlog.h"
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <random>
 using namespace gl::social::core;
 static int g_fail = 0, g_checks = 0;
@@ -91,7 +92,11 @@ static void TestPersistence() {
 	std::string torn = text.substr( 0, text.size() - 20 ); NetLog t( Fake() ); rep = t.Load( torn ); CHECK( rep.ignoredTail == 1 && rep.rejected == 0, "a torn final line (crash mid-write) is ignored" ); CHECK( Msgs( t, room ) == 10, "everything before it is intact" );
 	std::string tam = text; size_t p = tam.find( "m3" ); tam[p + 1] = '9'; NetLog u( Fake() ); rep = u.Load( tam ); CHECK( rep.rejected >= 1, "a tampered line is rejected (id/signature no longer match)" ); CHECK( Msgs( u, room ) < 11 && u.Digest() != a.Digest() );
 	NetLog g( Fake() ); rep = g.Load( "garbage\n{\"x\":1}\n\n{not json" ); CHECK( rep.accepted == 0 && g.Size() == 0, "garbage cannot create state" );
-	std::string path = "/tmp/netlog_test.db", err; CHECK( a.SaveFile( path, err ) ); NetLog f( Fake() ); rep = f.LoadFile( path, err ); CHECK( f.Digest() == a.Digest() && rep.rejected == 0 ); NetLog nofile( Fake() ); nofile.LoadFile( "/nonexistent/x", err ); CHECK( !err.empty() ); std::remove( path.c_str() );
+	std::string path = ( std::filesystem::temp_directory_path() / "gamelink-netlog-test.db" ).string(), err;
+	std::remove( path.c_str() ); std::remove( ( path + ".tmp" ).c_str() );
+	CHECK( a.SaveFile( path, err ) ); NetLog f( Fake() ); rep = f.LoadFile( path, err ); CHECK( f.Digest() == a.Digest() && rep.rejected == 0 );
+	NetLog nofile( Fake() ); nofile.LoadFile( ( std::filesystem::temp_directory_path() / "gamelink-netlog-missing" / "missing.db" ).string(), err ); CHECK( !err.empty() );
+	std::remove( path.c_str() ); std::remove( ( path + ".tmp" ).c_str() );
 	NetLog s( Fake() ); Sync( a, s ); NetLog fresh = NewNet( A ); CHECK( fresh.Digest() != a.Digest() ); CHECK( s.Digest() == a.Digest(), "a brand-new PC bootstraps from any peer's copy" );
 }
 static void TestSyncEfficiency() {
