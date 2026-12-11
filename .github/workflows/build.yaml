@@ -220,7 +220,7 @@ jobs:
       - name: "Native window - UI scenarios on Windows (fake service)"
         shell: pwsh
         run: |
-          $env:GAMELINK_PIPE = '\\\\.\\pipe\\GLTest'; $env:GAMELINK_GUI_CONFIG = "$PWD\\gui-test.json"; $env:GL_UI_TEST_LOG = "$PWD\\ui-test.log"; $env:GL_NO_AUTOCHAT = '1'
+          $env:GAMELINK_PIPE = '\\.\pipe\GLTest'; $env:GAMELINK_GUI_CONFIG = "$PWD\\gui-test.json"; $env:GL_UI_TEST_LOG = "$PWD\\ui-test.log"; $env:GL_NO_AUTOCHAT = '1'
           '{"servers":["relay.example.ir:8443"],"name":"Alice","tcpRelay":"auto"}' | Set-Content gui-test.json
           $svc = Start-Process build\\gl_fake_service.exe -PassThru; Start-Sleep 2
           $p = Start-Process build\\gamelink_uitest.exe -PassThru -Wait; Get-Content ui-test.log; Stop-Process -Id $svc.Id -Force
