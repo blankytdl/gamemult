@@ -299,6 +299,11 @@ jobs:
             $r = build\gl_ctl.exe '{"cmd":"profiles"}'; if ($r -notmatch 'generals-zh') { throw "profiles not found next to the exe" }
             $r = build\gl_ctl.exe '{"cmd":"nope"}'; if ($LASTEXITCODE -ne 1) { throw "bad command must fail" }
           } finally { Stop-Process -Id $p.Id -Force }
+          # The probe above deliberately returns exit code 1, and GitHub's pwsh wrapper ends with
+          # "if (Test-Path variable:\LASTEXITCODE) { exit $LASTEXITCODE }", so the step would fail with
+          # "Process completed with exit code 1" even though every assertion passed. Reaching this line
+          # means the smoke test succeeded, so exit 0 explicitly. A failed assertion throws first.
+          exit 0
       # ===================== the chat (Qt 6): voice, screen sharing, the Chat tab, overlays =====================
       - name: "Chat dependency: Qt 6 with Multimedia (MSVC kit)"
         if: ${{ !inputs.skip_chat }}
