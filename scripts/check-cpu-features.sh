@@ -19,7 +19,7 @@ case "$OD" in *llvm*) "$OD" -d --no-show-raw-insn --x86-asm-syntax=intel "$f" > 
 [ -s "$d" ] || { echo "could not disassemble $f" >&2; exit 2; }
 # per function: class (dispatched = OpenSSL runtime-selected asm, other = everything else), kind, count
 # This OpenSSL AVX-512 GCM assembly uses a non-L$ local branch label; it is inside a CPUID-dispatched GCM routine.
-DEFAULT_ALLOW='(avx|rsaz|ChaCha20|poly1305|sha[0-9]|aesni|aes_|ecp_nistz|bn_|mulx|x25519|ossl_|__ecp|__bn|__rsaz|keccak|md5|rc4|gcm|ghash|montgomery|OPENSSL|_x86_64|cpuid|whirlpool|camellia|ec_GFp|rsa_|skip_iv_len_12_init_IV)'
+DEFAULT_ALLOW='(avx|rsaz|ChaCha20|poly1305|sha[0-9]|aesni|aes_|ecp_nistz|bn_|mulx|x25519|ossl_|__ecp|__bn|__rsaz|keccak|md5|rc4|gcm|ghash|montgomery|OPENSSL|_x86_64|cpuid|whirlpool|camellia|ec_GFp|rsa_)'
 # GL_DISPATCH_ALLOW overrides which function names count as run-time-dispatched. For libvpx (built WITHOUT AVX2/AVX-512 on purpose) set it to '^$' so that no
 # function is excused: any AVX2/FMA/BMI/AVX-512 instruction in it is then reported (a function merely NAMED *_avx2 must not hide a real one).
 awk -v allow="${GL_DISPATCH_ALLOW:-$DEFAULT_ALLOW}" '
