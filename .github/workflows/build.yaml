@@ -54,7 +54,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: v0.16.0
-      - run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev p7zip-full binutils
+      - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y build-essential libssl-dev p7zip-full binutils
       - name: Fetch pinned GBE (SHA-256 verified)
         run: scripts/fetch-gbe.sh
       - name: Build and run compat tests (fake games + real GBE DLLs)
@@ -74,7 +74,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: v0.16.0
-      - run: sudo apt-get update && sudo apt-get install -y build-essential g++-mingw-w64-x86-64
+      - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y build-essential g++-mingw-w64-x86-64
       - name: Core tests (ASan/UBSan, fuzz) and firewall tests
         run: |
           sccache g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o vlan_test vlan/tests/vlan_test.cpp vlan/src/vlan.cpp transport/src/json.cpp -Ivlan/include -Itransport/include
@@ -108,7 +108,7 @@ jobs:
           version: v0.16.0
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
-      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 cmake ninja-build protobuf-compiler binutils-mingw-w64-x86-64 nsis p7zip-full zip wine64 xvfb patch perl
+      - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 cmake ninja-build protobuf-compiler binutils-mingw-w64-x86-64 nsis p7zip-full zip wine64 xvfb patch perl
       - uses: actions/cache@v4
         with:
           path: /opt/mingw-deps
@@ -142,7 +142,7 @@ jobs:
           version: v0.16.0
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
-      - run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch binutils
+      - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch binutils
       - name: Patched GNS (pinned) installed to a prefix
         run: |
           git clone https://github.com/ValveSoftware/GameNetworkingSockets.git /tmp/gns
@@ -180,7 +180,7 @@ jobs:
           version: v0.16.0
       - uses: actions/setup-go@v5
         with: { go-version: '1.22' }
-      - run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch
+      - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libssl-dev libprotobuf-dev protobuf-compiler pkg-config patch
       - name: Fetch GameNetworkingSockets
         run: |
           git clone https://github.com/ValveSoftware/GameNetworkingSockets.git /tmp/gns
@@ -430,7 +430,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: v0.16.0
-      - run: sudo apt-get update && sudo apt-get install -y g++ cmake ninja-build libssl-dev libopus-dev libvpx-dev qt6-base-dev qt6-multimedia-dev libgl1-mesa-dev libpulse-dev p7zip-full binutils python3 g++-mingw-w64-x86-64 mpv vlc-bin vlc-plugin-base
+      - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y g++ cmake ninja-build libssl-dev libopus-dev libvpx-dev qt6-base-dev qt6-multimedia-dev libgl1-mesa-dev libpulse-dev p7zip-full binutils python3 g++-mingw-w64-x86-64 mpv vlc-bin vlc-plugin-base
       - name: Fetch pinned GBE (SHA-256 verified; the compat tests also run against the real DLLs)
         run: scripts/fetch-gbe.sh
       - name: Settings keys, swallowed-comment scan
@@ -463,7 +463,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: v0.16.0
-      - run: sudo apt-get update && sudo apt-get install -y g++ libssl-dev curl binutils python3-pip p7zip-full
+      - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y g++ libssl-dev curl binutils python3-pip p7zip-full
       - name: Fetch pinned Windows GBE DLLs for the adopt test
         run: scripts/fetch-gbe.sh
       - name: Two emulator instances on loopback
