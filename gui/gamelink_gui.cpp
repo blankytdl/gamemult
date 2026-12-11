@@ -32,6 +32,11 @@ using namespace gl;
 
 // ---------------------------------------------------------------- text helpers
 static std::wstring W( const std::string &s ) { if ( s.empty() ) return L""; int n = MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0 ); std::wstring w( n, 0 ); MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n ); return w; }
+static size_t LastPathSeparator( const std::wstring &s ) {
+	for ( size_t i = s.size(); i > 0; --i )
+		if ( s[i - 1] == L'\\' || s[i - 1] == L'/' ) return i - 1;
+	return std::wstring::npos;
+}
 static std::string U( const std::wstring &w ) { if ( w.empty() ) return ""; int n = WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr ); std::string s( n, 0 ); WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr ); return s; }
 static std::string Short( const std::string &k ) { return k.substr( 0, 8 ) + "…"; }
 static std::string Trim( std::string s ) { size_t a = s.find_first_not_of( " \t\r\n" ), b = s.find_last_not_of( " \t\r\n" ); return a == std::string::npos ? "" : s.substr( a, b - a + 1 ); }
@@ -136,7 +141,7 @@ static bool LaunchElevated( const std::wstring &we, const std::wstring &dir, std
 	g_game.job = nullptr; g_game.proc = sx.hProcess; g_game.startMs = GetTickCount64(); return true;
 }
 static bool LaunchGame( const std::string &exe, std::string &err ) {
-	CloseGame(); std::wstring we = W( exe ); size_t sl = we.find_last_of( L"\\/" ); std::wstring dir = sl == std::wstring::npos ? L"" : we.substr( 0, sl );
+	CloseGame(); std::wstring we = W( exe ); size_t sl = LastPathSeparator( we ); std::wstring dir = sl == std::wstring::npos ? L"" : we.substr( 0, sl );
 	if ( GetFileAttributesW( we.c_str() ) == INVALID_FILE_ATTRIBUTES ) { err = "The game's program was not found: " + exe; return false; }
 	HANDLE job = CreateJobObjectW( nullptr, nullptr ); STARTUPINFOW si{}; si.cb = sizeof( si ); PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + we + L"\""; std::vector<wchar_t> cl( cmd.begin(), cmd.end() ); cl.push_back( 0 );
 	if ( !CreateProcessW( we.c_str(), cl.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi ) ) {
@@ -647,7 +652,7 @@ static std::wstring ChatExe() {
 #ifdef GL_UI_TEST
 	wchar_t o[MAX_PATH]; if ( GetEnvironmentVariableW( L"GL_CHAT_EXE", o, MAX_PATH ) ) return o;   // tests only: a stand-in chat program
 #endif
-	wchar_t b[MAX_PATH]; GetModuleFileNameW( nullptr, b, MAX_PATH ); std::wstring d = b; d = d.substr( 0, d.find_last_of( L"\\/" ) ); return d + L"\\chat\\gamelink-chat.exe";
+	wchar_t b[MAX_PATH]; GetModuleFileNameW( nullptr, b, MAX_PATH ); std::wstring d = b; d = d.substr( 0, LastPathSeparator( d ) ); return d + L"\\chat\\gamelink-chat.exe";
 }
 static bool ChatExeExists() { DWORD a = GetFileAttributesW( ChatExe().c_str() ); return a != INVALID_FILE_ATTRIBUTES && !( a & FILE_ATTRIBUTE_DIRECTORY ); }
 static void ChatSetUi() {
@@ -667,7 +672,7 @@ static void ChatStart() {
 	if ( g_chat == CS_STARTING || g_chat == CS_RUNNING ) return;   // never a second copy
 	if ( !ChatExeExists() ) { ChatFail( L"Chat is not part of this installation (chat\\gamelink-chat.exe was not found). You can reinstall GameLink to get it." ); return; }
 	std::wstring exe = ChatExe(), cmd = L"\"" + exe + L"\" --embed " + ( [] { wchar_t b[32]; swprintf( b, 32, L"%llx", (unsigned long long)(uintptr_t)g_page[5] ); return std::wstring( b ); } )();
-	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring dir = exe.substr( 0, exe.find_last_of( L"\\/" ) );
+	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring dir = exe.substr( 0, LastPathSeparator( exe ) );
 	if ( !CreateProcessW( exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW * 0, nullptr, dir.c_str(), &si, &pi ) ) { ChatFail( L"Chat could not be started (Windows error " + std::to_wstring( GetLastError() ) + L"). Make sure the Qt files next to gamelink-chat.exe are present." ); return; }
 	CloseHandle( pi.hThread ); g_chatProc = pi.hProcess; g_chatPid = pi.dwProcessId; g_chatStartTick = GetTickCount(); g_chat = CS_STARTING; g_chatWnd = nullptr; g_chatLaunches++; SetTimer( g_hwnd, 2, 200, nullptr ); ChatSetUi();
 }
@@ -696,7 +701,7 @@ static void ChatRetry() { if ( g_chat == CS_FAILED ) { g_chat = CS_NONE; ChatSta
 static void ChatOpenStandalone() {
 	if ( g_chat == CS_RUNNING || g_chat == CS_STARTING ) { Banner( "Chat is already open in this window." ); return; }
 	std::wstring exe = ChatExe(); if ( !ChatExeExists() ) { Banner( "Chat is not installed (chat\\gamelink-chat.exe is missing)." ); return; }
-	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + exe + L"\"", dir = exe.substr( 0, exe.find_last_of( L"\\/" ) );
+	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + exe + L"\"", dir = exe.substr( 0, LastPathSeparator( exe ) );
 	if ( CreateProcessW( exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi ) ) { CloseHandle( pi.hThread ); CloseHandle( pi.hProcess ); } else Banner( "Chat could not be started." );
 }
 static void SelectTab( int i ) { g_tab = i; Layout(); if ( i == 1 ) LoadFriends(); if ( i == 2 ) LoadLan(); if ( i == 0 ) PollStatus(); if ( i == 6 ) VlanRefresh(); if ( i == 5 ) { if ( g_chat == CS_NONE ) ChatStart(); ChatSetUi(); ChatFocus(); } }
