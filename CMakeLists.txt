@@ -194,9 +194,15 @@ endif()
 if(GL_WITH_GNS)
   set(GNS_ROOT "" CACHE PATH "Patched GNS install prefix (static)")
   # GNS's static archive contains generated protobuf messages; explicitly link
-  # the matching static runtime because its exported target omits it on MSVC/vcpkg.
-  set(Protobuf_USE_STATIC_LIBS ON)
-  find_package(protobuf CONFIG REQUIRED)
+  # the matching runtime because its exported target omits it on MSVC/vcpkg.
+  # vcpkg exports a config package on Windows; Linux distro packages use CMake's
+  # FindProtobuf module instead.
+  if(WIN32)
+    set(Protobuf_USE_STATIC_LIBS ON)
+    find_package(protobuf CONFIG REQUIRED)
+  else()
+    find_package(Protobuf REQUIRED)
+  endif()
   find_package(GameNetworkingSockets CONFIG REQUIRED)
   set(GL_NET ${T}/transport.cpp ${T}/tunnel.cpp ${T}/identity.cpp ${T}/http.cpp ${T}/json.cpp)
   add_executable(gl_peer transport/tests/gl_peer.cpp ${GL_NET})
