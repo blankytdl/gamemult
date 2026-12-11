@@ -59,7 +59,7 @@ jobs:
         run: scripts/fetch-gbe.sh
       - name: Build and run compat tests (fake games + real GBE DLLs)
         run: |
-          sccache g++ -std=c++17 -O1 -o compat_test compat/tests/compat_test.cpp compat/src/compat.cpp compat/src/gbe_interfaces.cpp \
+          g++ -std=c++17 -O1 -o compat_test compat/tests/compat_test.cpp compat/src/compat.cpp compat/src/gbe_interfaces.cpp \
             transport/src/identity.cpp transport/src/json.cpp -Icompat/include -Itransport/include -lcrypto
           GBE_DIR=compat/gbe ./compat_test
       - name: CPU feature report (informational; stock GBE needs an AVX1-only machine test)
@@ -77,9 +77,9 @@ jobs:
       - run: sudo rm -f /etc/apt/sources.list.d/*microsoft* && sudo apt-get update && sudo apt-get install -y build-essential g++-mingw-w64-x86-64
       - name: Core tests (ASan/UBSan, fuzz) and firewall tests
         run: |
-          sccache g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o vlan_test vlan/tests/vlan_test.cpp vlan/src/vlan.cpp transport/src/json.cpp -Ivlan/include -Itransport/include
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o vlan_test vlan/tests/vlan_test.cpp vlan/src/vlan.cpp transport/src/json.cpp -Ivlan/include -Itransport/include
           ./vlan_test
-          sccache g++ -std=c++17 -O1 -fsanitize=address,undefined -o firewall_test vlan/tests/firewall_test.cpp vlan/src/firewall.cpp -Ivlan/include
+          g++ -std=c++17 -O1 -fsanitize=address,undefined -o firewall_test vlan/tests/firewall_test.cpp vlan/src/firewall.cpp -Ivlan/include
           ./firewall_test
       - name: Windows compile check (adapter, firewall, core)
         run: |
@@ -171,7 +171,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       SCCACHE_GHA_ENABLED: "true"
-      CXX: "sccache g++"
     steps:
       - uses: actions/checkout@v4
       - name: Setup shared C/C++ compiler cache
@@ -423,7 +422,6 @@ jobs:
     timeout-minutes: 90
     env:
       SCCACHE_GHA_ENABLED: "true"
-      CXX: "sccache g++"
     steps:
       - uses: actions/checkout@v4
       - name: Setup shared C/C++ compiler cache
@@ -456,7 +454,6 @@ jobs:
     timeout-minutes: 30
     env:
       SCCACHE_GHA_ENABLED: "true"
-      CXX: "sccache g++"
     steps:
       - uses: actions/checkout@v4
       - name: Setup shared C/C++ compiler cache
