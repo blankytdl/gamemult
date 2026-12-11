@@ -6,12 +6,20 @@ static int g_fail = 0, g_checks = 0;
 static bool Has( const std::string &s, const char *sub ) { return s.find( sub ) != std::string::npos; }
 static bool AnyHas( const std::vector<std::string> &v, const char *sub ) { for ( auto &s : v ) if ( Has( s, sub ) ) return true; return false; }
 
+#ifdef _WIN32
+static const std::string kTestServerExe = "C:\\GameLink\\gamelink-server.exe";
+static const std::string kOtherServerExe = "C:\\GameLink\\evil.exe";
+#else
+static const std::string kTestServerExe = "/opt/gl/gamelink-server.exe";
+static const std::string kOtherServerExe = "/opt/gl/evil.exe";
+#endif
+
 struct Rig {
 	PingServer ping; FakeRouter router; std::atomic<bool> killed{ false }; int spawns = 0; bool childDies = false;
 	std::vector<std::vector<std::string>> netsh; bool netshOk = true; std::vector<std::string> lan{ "192.168.1.10" }; std::map<std::string, std::string> dns;
 	std::unique_ptr<BuiltinHost> hp; BuiltinHost &H() { return *hp; }
 	static BuiltinHostOptions Make( Rig &r ) {
-		BuiltinHostOptions o; o.serverExe = "/opt/gl/gamelink-server.exe"; o.ports.http = r.ping.Port(); o.ports.stun = r.ping.Port() + 1; o.ports.turn = r.ping.Port() + 2; o.ports.relay = r.ping.Port() + 3;
+		BuiltinHostOptions o; o.serverExe = kTestServerExe; o.ports.http = r.ping.Port(); o.ports.stun = r.ping.Port() + 1; o.ports.turn = r.ping.Port() + 2; o.ports.relay = r.ping.Port() + 3;
 		o.upnp.ssdp = r.router.Ssdp(); o.upnp.discoverMs = 700; o.readyMs = 3000;
 		o.spawn = [&r]( const std::vector<std::string> &, std::string & ) { r.spawns++; r.killed = false; return std::unique_ptr<ChildProcess>( new FakeProc( r.childDies ? 0 : -1, &r.killed ) ); };
 		o.localIPv4s = [&r] { return r.lan; };
@@ -36,7 +44,7 @@ int main() {
 		CHECK( res.reachableFromInternet && res.publicHost == "203.0.113.5" && res.upnpMapped && res.warnings.empty() );
 		CHECK( r.router.Maps().size() == 5, "%zu mappings", r.router.Maps().size() );
 		CHECK( r.AddRules() == 1 && res.firewallRule == "GameLink Server" && r.H().FirewallRule() == "GameLink Server", "rule" );
-		bool prog = false; for ( auto &a : r.netsh ) if ( a.size() > 4 && a[3] == "add" ) for ( auto &x : a ) if ( x == "program=/opt/gl/gamelink-server.exe" ) prog = true; CHECK( prog, "rule is for gamelink-server.exe" );
+		bool prog = false; for ( auto &a : r.netsh ) if ( a.size() > 4 && a[3] == "add" ) for ( auto &x : a ) if ( x == "program=" + kTestServerExe ) prog = true; CHECK( prog, "rule is for gamelink-server.exe" );
 		CHECK( r.netsh[0][3] == "delete", "a stale rule is removed before adding" );
 		r.H().Stop(); CHECK( r.killed && !r.H().Running(), "child killed" ); CHECK( r.router.Maps().empty(), "ports closed" ); CHECK( r.DelRules() == 2 && r.H().FirewallRule().empty(), "rule removed" ); r.H().Stop(); CHECK( r.DelRules() == 2, "second Stop does nothing" );
 	}
@@ -100,8 +108,8 @@ int main() {
 	{
 		Rig r; BuiltinHostOptions o = Rig::Make( r ); o.serverExe = ""; r.hp.reset( new BuiltinHost( o ) ); BuiltinHostResult res; std::string err;
 		CHECK( !r.H().Start( "", true, res, err ) && Has( err, "not installed" ), "%s", err.c_str() ); CHECK( r.router.Soap() == 0, "nothing touched" );
-		o.serverExe = "/opt/gl/gamelink-server.exe"; o.spawn = nullptr; r.hp.reset( new BuiltinHost( o ) ); CHECK( !r.H().Start( "", true, res, err ) && Has( err, "cannot be started" ) && r.router.Soap() == 0 );
-		o.spawn = Rig::Make( r ).spawn; o.serverExe = "/opt/gl/evil.exe"; r.hp.reset( new BuiltinHost( o ) ); CHECK( r.H().Start( "", false, res, err ) && AnyHas( res.warnings, "Firewall" ), "a program that is not gamelink-server.exe never gets a firewall rule" ); CHECK( r.AddRules() == 0 );
+		o.serverExe = kTestServerExe; o.spawn = nullptr; r.hp.reset( new BuiltinHost( o ) ); CHECK( !r.H().Start( "", true, res, err ) && Has( err, "cannot be started" ) && r.router.Soap() == 0 );
+		o.spawn = Rig::Make( r ).spawn; o.serverExe = kOtherServerExe; r.hp.reset( new BuiltinHost( o ) ); CHECK( r.H().Start( "", false, res, err ) && AnyHas( res.warnings, "Firewall" ), "a program that is not gamelink-server.exe never gets a firewall rule" ); CHECK( r.AddRules() == 0 );
 	}
 	printf( "restart: the first run is cleaned up\n" );
 	{
