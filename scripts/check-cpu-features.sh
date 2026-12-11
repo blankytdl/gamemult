@@ -29,10 +29,12 @@ awk -v allow="${GL_DISPATCH_ALLOW:-$DEFAULT_ALLOW}" '
   # Keep their enclosing function so runtime-dispatched OpenSSL assembly stays classified correctly.
   /^[0-9a-f]+ <.*>:$/ {
     candidate=$2; gsub(/[<>:]/,"",candidate)
-    # OpenSSL 3.5.x uses this named local branch label inside
-    # ossl_aes_gcm_setiv_avx512; it is not a separate CPU-dispatch boundary.
+    # OpenSSL 3.5.x uses these named local branch labels inside
+    # ossl_aes_gcm_setiv_avx512; they are not CPU-dispatch boundaries.
+    is_gcm_local = (candidate == "iv_len_12_init_IV" ||
+                    candidate == "skip_iv_len_12_init_IV")
     if (candidate !~ /^L\$/ &&
-        !(candidate == "skip_iv_len_12_init_IV" && fn ~ /gcm_setiv_avx512/))
+        !(is_gcm_local && fn ~ /gcm_setiv_avx512/))
       fn=candidate
     next
   }
