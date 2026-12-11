@@ -24,6 +24,11 @@ endfunction()
 
 set(GL_VERSION "0.0.0-dev" CACHE STRING "Version shown in the window and used by the update check (x.y.z[-pre])")
 if(WIN32)
+  # The service resolves its built-in game profiles relative to the executable directory.
+  # Keep the runtime data beside binaries in the build tree, just as package-windows.sh does in distributions.
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/profiles")
+  configure_file("${CMAKE_SOURCE_DIR}/profiles/games.json" "${CMAKE_BINARY_DIR}/profiles/games.json" COPYONLY)
+
   # The native window: plain Win32 + common controls, talks to the service over its control pipe (no GameNetworkingSockets, no browser).
   file(READ ${CMAKE_SOURCE_DIR}/gui/pinned_keys.txt GL_PINNED_KEYS)
   file(WRITE ${CMAKE_BINARY_DIR}/gui/pinned_keys.inc "static const char kPinnedKeys[] = R\"GLKEYS(\n${GL_PINNED_KEYS})GLKEYS\";\n")
