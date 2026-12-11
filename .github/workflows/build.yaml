@@ -229,7 +229,29 @@ jobs:
       - name: Our binaries must not need more than AVX1 (i5-3470 class CPUs)
         shell: bash
         run: |
-          for f in gamelink gamelink-svc gl_ctl gamelink-overlay; do scripts/check-cpu-features.sh build/$f.exe --strict; done
+          set -euo pipefail
+          # Scan COFF object files and the static archives before link. A final MSVC PE
+          # executable may only expose one anonymous .text symbol to llvm-objdump, which
+          # hides OpenSSL's per-function run-time-dispatch boundaries from the allow-list.
+          count=0
+          while IFS= read -r -d '' obj; do
+            scripts/check-cpu-features.sh "$obj" --strict
+            count=$((count + 1))
+          done < <(find build/CMakeFiles -type f -name '*.obj' -print0)
+          test "$count" -gt 0 || { echo "No MSVC object files found for the AVX1 audit"; exit 2; }
+
+          # GNS is built separately with /arch:AVX and installed as a static archive.
+          GNS_LIB=gns-install/lib/GameNetworkingSockets_s.lib
+          test -f "$GNS_LIB" || { echo "Missing $GNS_LIB"; exit 2; }
+          scripts/check-cpu-features.sh "$GNS_LIB" --strict
+
+          # OpenSSL's AVX2/AVX-512 assembly is CPUID-dispatched at run time. Scan the
+          # archive with the function-name allow-list instead of losing symbols in the PE.
+          VCPKG_LIB="$VCPKG_INSTALLATION_ROOT/installed/$TRIPLET/lib"
+          for lib in "$VCPKG_LIB/libcrypto.lib" "$VCPKG_LIB/libssl.lib" "$VCPKG_LIB/libprotobuf.lib" "$VCPKG_LIB/libprotobuf-lite.lib"; do
+            test -f "$lib" || { echo "Missing dependency archive: $lib"; exit 2; }
+            scripts/check-cpu-features.sh "$lib" --strict
+          done
       - name: Service smoke test (console mode, control pipe; no adapter needed)
         shell: pwsh
         run: |
