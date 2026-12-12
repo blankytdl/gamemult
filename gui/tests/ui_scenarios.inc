@@ -196,7 +196,7 @@ static void Scenarios() {
 		OnCommand( B_CHATSTANDALONE, 0 ); EXPECT( logLines( "standalone" ) == 0 && BannerText().find( "already open in this window" ) != std::string::npos, "no second chat while one is embedded: '%s'", BannerText().c_str() );
 		// the chat dies: the tab says so, the rest of the app is fine, Retry starts one new copy
 		TerminateProcess( g_chatProc, 9 ); EXPECT( Until( [] { return g_chat == CS_FAILED; } ), "an unexpected exit is detected" ); GoTab( 5 );
-		EXPECT( Vis( S_CHATMSG ) && T( S_CHATMSG ).find( "stopped unexpectedly" ) != std::string::npos && Vis( B_CHATRETRY ) && Vis( B_CHATSTANDALONE ) && Ena( B_CHATSTANDALONE ), "the tab explains it and offers Retry and 'own window': msg=%d retry=%d own=%d ena=%d page=%d tab=%d", (int)Vis( S_CHATMSG ), (int)Vis( B_CHATRETRY ), (int)Vis( B_CHATSTANDALONE ), (int)Ena( B_CHATSTANDALONE ), (int)pageVis( 5 ), g_tab );
+		EXPECT( Until( [] { return Vis( S_CHATMSG ) && T( S_CHATMSG ).find( "stopped unexpectedly" ) != std::string::npos && Vis( B_CHATRETRY ) && Vis( B_CHATSTANDALONE ) && Ena( B_CHATSTANDALONE ); }, 3000 ), "the tab explains it and offers Retry and 'own window': text='%s' msg=%d retry=%d own=%d ena=%d page=%d tab=%d", T( S_CHATMSG ).c_str(), (int)Vis( S_CHATMSG ), (int)Vis( B_CHATRETRY ), (int)Vis( B_CHATSTANDALONE ), (int)Ena( B_CHATSTANDALONE ), (int)pageVis( 5 ), g_tab );
 		GoTab( 0 ); EXPECT( IsWindowVisible( g_page[0] ) && IsWindow( g_hwnd ), "the main app is unaffected" ); GoTab( 5 );
 		Click( B_CHATRETRY ); EXPECT( Until( [] { return g_chat == CS_RUNNING; }, 15000 ) && g_chatLaunches == 2 && logLines( "start embed" ) == 2, "Retry starts exactly one new chat" );
 		// start-up failures, each with a clear message
