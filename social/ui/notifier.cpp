@@ -1,3 +1,12 @@
+#ifdef _WIN32
+// shellapi.h relies on the base Win32 declarations; include windows.h first.
+// Keep the Win32 min/max macros out of Qt and the standard library.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 #include "notifier.h"
 #include <QApplication>
 #include <QColor>
@@ -5,10 +14,6 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QSystemTrayIcon>
-#ifdef _WIN32
-#include <shellapi.h>
-#include <shlobj.h>
-#endif
 namespace gl::social {
 static bool WindowsQuiet() {
 #ifdef _WIN32
