@@ -346,7 +346,9 @@ jobs:
         shell: msys2 {0}
         run: |
           rm -f /usr/bin/link.exe   # MSYS's link(1) would shadow the MSVC linker
-          TARGET=x86_64-win64-vs17 scripts/build-libvpx.sh "$(cygpath -u "$GITHUB_WORKSPACE")/vpx-install" x86_64-win64-vs17
+          # The target is passed as an argument. Exporting TARGET into this MSYS2 shell would put both "target" and
+          # "TARGET" into the environment block, which MSBuild's CL task rejects (MSB6001 "Item has already been added").
+          scripts/build-libvpx.sh "$(cygpath -u "$GITHUB_WORKSPACE")/vpx-install" x86_64-win64-vs17
           ls vpx-install/include/vpx/vp8cx.h; ls vpx-install/lib/
       - name: Build the chat and stage everything it needs (scripts/build-chat-windows.cmd, includes the AVX1 check)
         if: ${{ !inputs.skip_chat }}
