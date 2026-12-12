@@ -159,7 +159,11 @@ void TcpLineServer::Stop() { if ( !run_ && l_ == -1 ) return; run_ = false; if (
 // ---------------------------------------------------------------- process
 Process::~Process() = default;   // a player we started is the user's window: it is never killed just because the object goes away
 #ifdef _WIN32
-static std::wstring QuoteArg( const std::wstring &a ) { if ( !a.empty() && a.find_first_of( L" \t\"" ) == std::wstring::npos ) return a; std::wstring o = L"\""; size_t bs = 0; for ( wchar_t c : a ) { if ( c == L'\\' ) { bs++; continue; } if ( c == L'"' ) { o.append( bs * 2 + 1, L'\\' ); o += L'"'; } else { o.append( bs, L'\\' ); o += c; } bs = 0; } o.append( bs * 2, L'\\' ); return o + L"\""; }
+// Hand-written scan instead of std::wstring::find_first_of: that goes through std::char_traits<wchar_t>::find, which MSVC
+// implements with the wmemchr intrinsic, and its vectorised expansion put AVX2 instructions into this object. The chat has
+// to run on an AVX1-only CPU (i5-3470 class), and the CI AVX1 audit rejects AVX2 code that is not runtime-dispatched.
+static bool NeedsQuoting( const std::wstring &a ) { for ( wchar_t c : a ) { if ( c == L' ' || c == L'\t' || c == L'"' ) return true; } return false; }
+static std::wstring QuoteArg( const std::wstring &a ) { if ( !a.empty() && !NeedsQuoting( a ) ) return a; std::wstring o = L"\""; size_t bs = 0; for ( wchar_t c : a ) { if ( c == L'\\' ) { bs++; continue; } if ( c == L'"' ) { o.append( bs * 2 + 1, L'\\' ); o += L'"'; } else { o.append( bs, L'\\' ); o += c; } bs = 0; } o.append( bs * 2, L'\\' ); return o + L"\""; }
 bool Process::Start( const std::string &exe, const std::vector<std::string> &args, std::string &err ) {
 	std::wstring cmd = QuoteArg( Wide( exe ) ); for ( auto &a : args ) cmd += L" " + QuoteArg( Wide( a ) ); STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
 	std::wstring dir; size_t sl = exe.find_last_of( "\\/" ); if ( sl != std::string::npos ) dir = Wide( exe.substr( 0, sl ) );
