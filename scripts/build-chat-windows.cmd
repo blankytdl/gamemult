@@ -36,7 +36,24 @@ rem a dynamically linked OpenSSL / Opus must have been copied; a static one is f
 dumpbin /nologo /dependents build\chat\gamelink-chat.exe 2>nul | findstr /i "libcrypto opus" >nul && ( dir /b build\chat\libcrypto*.dll >nul 2>&1 || ( echo NOT STAGED: libcrypto DLL ^(the exe needs it^) & set FAIL=1 ) )
 dumpbin /nologo /dependents build\chat\gamelink-chat.exe 2>nul | findstr /i "vpx" >nul && ( dir /b build\chat\*vpx*.dll >nul 2>&1 || ( echo NOT STAGED: libvpx DLL ^(the exe needs it^) & set FAIL=1 ) )
 if %FAIL%==1 ( echo. & echo Staging is incomplete: do not ship build\chat. & exit /b 1 )
-rem ---- every produced exe/dll of ours must be usable on an AVX1-only CPU (no AVX2); needs bash + objdump (Git for Windows / MSYS2 / MinGW)
-where bash >nul 2>&1 && ( for %%F in (build\chat\gamelink-chat.exe build\chat\opus.dll build\chat\libopus-0.dll build\chat\vpx.dll build\chat\libvpx-1.dll build\chat\libvpx.dll build\chat\libcrypto-3-x64.dll) do if exist %%F ( bash scripts/check-cpu-features.sh %%F --strict || ( echo AVX1 check FAILED for %%F & exit /b 1 ) ) ) || echo NOTE: bash not found - the AVX1 check was NOT run. Run scripts/check-cpu-features.sh on build\chat\*.exe and the codec DLLs (opus, libvpx) before shipping.
+rem ---- audit symbol-aware inputs instead of the final MSVC PE executable.
+rem llvm-objdump can expose the whole PE .text section as one anonymous symbol,
+rem which loses OpenSSL's runtime-dispatch boundaries and creates false AVX2 failures.
+rem Every GameLink chat object is checked with no function-name exemptions.
+where bash >nul 2>&1 || ( echo ERROR: bash is required for the AVX1 audit. & exit /b 1 )
+if not exist "build\chat-obj\CMakeFiles\gamelink-chat.dir\*.obj" ( echo ERROR: no GameLink chat object files found for the AVX1 audit. & exit /b 1 )
+for /r "build\chat-obj\CMakeFiles\gamelink-chat.dir" %%F in (*.obj) do (
+  echo AVX1 check: %%F
+  bash scripts/check-cpu-features.sh "%%F" --strict-no-dispatch
+  if errorlevel 1 exit /b 1
+)
+rem Opus is linked statically. Do not trust function names or runtime dispatch claims:
+rem this build explicitly disables AVX2, so any AVX2 instruction is a hard failure.
+bash scripts/check-cpu-features.sh "%OPUS%\lib\opus.lib" --strict-no-dispatch || ( echo AVX1 check FAILED for the Opus archive. & exit /b 1 )
+rem Check any optional dynamically staged codec libraries as well. OpenSSL remains a
+rem separate dependency and uses its own CPU dispatch in the supported x64-windows build.
+for %%F in (build\chat\opus.dll build\chat\libopus-0.dll build\chat\vpx.dll build\chat\libvpx-1.dll build\chat\libvpx.dll) do if exist %%F (
+  bash scripts/check-cpu-features.sh %%F --strict-no-dispatch || ( echo AVX1 check FAILED for %%F & exit /b 1 )
+)
 echo built and staged build\chat\gamelink-chat.exe
 exit /b 0
