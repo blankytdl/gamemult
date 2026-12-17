@@ -26,8 +26,8 @@ set(UI_HDR managepages.h notifier.h capturehide.h backend.h chatlist.h messagevi
 # Watch together: the Syncplay-compatible core (Qt-free: protocol, room server, client logic, mpv/VLC adapters) and its Qt adapter and panel
 set(WATCH ${CORE}/watch)
 list(APPEND CORE_SRC ${WATCH}/watch_util.cpp ${WATCH}/watch_proto.cpp ${WATCH}/watch_server.cpp ${WATCH}/watch_client.cpp ${WATCH}/watch_io.cpp ${WATCH}/watch_session.cpp ${WATCH}/player_mpv.cpp ${WATCH}/player_vlc.cpp ${WATCH}/player_launch.cpp)
-list(APPEND UI_SRC watchcontroller.cpp watchpanel.cpp networkdialog.cpp)
-list(APPEND UI_HDR watchcontroller.h watchpanel.h networkdialog.h)
+list(APPEND UI_SRC watchcontroller.cpp watchpanel.cpp networkdialog.cpp netviewbridge.cpp netpicture.cpp)
+list(APPEND UI_HDR watchcontroller.h watchpanel.h networkdialog.h netviewbridge.h netpicture.h)
 # Optional capture through Qt Multimedia's QScreenCapture (Qt 6.5+). OFF by default: the native GDI capturer (Windows) and the QScreen fallback stay the defaults.
 # Even when compiled in it is used only if the environment variable GL_QSCREENCAPTURE=1 is set (it has no cursor control and no frame-rate setting).
 option(GL_USE_QSCREENCAPTURE "Compile the QScreenCapture capturer (needs Qt 6.5+)" OFF)

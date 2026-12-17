@@ -2,6 +2,7 @@
 // (friends, session, join, ping) and a Voice Overlay (call participants with a live microphone ring). They share ONE backend (identity, call, friends
 // data) and nothing else: separate settings, shortcuts, windows and visibility. Exclusive-fullscreen games may hide them (documented).
 #pragma once
+#include <QHash>
 #include "backend.h"
 #include "shortcut.h"
 #include <QPointer>
@@ -50,12 +51,13 @@ class GamingOverlay : public OverlayBase {
 public:
 	explicit GamingOverlay( ChatBackend *b );
 	Hit hitTest( const QPoint &p ) const override;
-	struct Row { QRect r, join; QString key, name, status, reason, pingText; bool enabled = false; }; QList<Row> rows() const { return rows_; } QString header() const { return head_; } QString sessionLine() const { return sess_; } QString pingLine() const { return ping_; }
+	struct Row { QRect r, join, invite; QString key, name, status, reason, inviteReason, pingText; bool enabled = false, inviteEnabled = false, invited = false; }; QList<Row> rows() const { return rows_; } /* rows(): online friends, each with Join and Invite */
+	struct Section { QRect r; QString text; }; QList<Section> sections() const { return sections_; } QList<Row> offlineRows() const { return offline_; } QString hint() const { return hint_; } /* Steam-style groups (In game / Online / Offline), and the footer that names the shortcut */ QString header() const { return head_; } QString sessionLine() const { return sess_; } QString pingLine() const { return ping_; }
 	QRect expandButton() const { return exp_; } bool expanded() const { return !compact_; }
 protected:
 	void paintEvent( QPaintEvent * ) override; void control( const QPoint &p ) override; void relayout() override;
 private:
-	void refresh(); QList<Row> rows_; QRect exp_, details_; QString head_, sess_, ping_; bool showDetails_ = false; int hidden_ = 0;
+	void refresh(); QList<Row> rows_, offline_; QList<Section> sections_; QHash<QString, qint64> invitedAt_; QRect exp_, details_, hintR_; QString head_, sess_, ping_, hint_; bool showDetails_ = false; int hidden_ = 0;
 };
 // ---- owns both windows, their shortcuts and visibility. One instance per process.
 class OverlayManager : public QObject {
@@ -79,6 +81,6 @@ signals:
 	void visibilityChanged();
 private:
 	void place( OverlayBase *w, const OverlayWin &s, bool force ); void commit( OverlayKind k ); void syncVisibility(); void registerAll(); OverlayWin &cfg( Settings &s, OverlayKind k ) const;
-	std::unique_ptr<HotkeyRegistrar> reg_; ChatBackend *b_; ShortcutService svc_; GamingOverlay *gaming_; VoiceOverlay *voice_; bool gamingShown_ = true, voiceShown_ = true, quit_ = false; static inline int instances_ = 0;
+	std::unique_ptr<HotkeyRegistrar> reg_; ChatBackend *b_; ShortcutService svc_; GamingOverlay *gaming_; VoiceOverlay *voice_; bool gamingShown_ = true, voiceShown_ = true, quit_ = false, lastIn_ = false; static inline int instances_ = 0;
 };
 }

@@ -1,4 +1,5 @@
 #include "overlays.h"
+#include <QDateTime>
 #include "capturehide.h"
 #include "paint.h"
 #include "theme.h"
@@ -87,39 +88,56 @@ GamingOverlay::GamingOverlay( ChatBackend *b ) : OverlayBase( b, OverlayKind::Ga
 void GamingOverlay::refresh() { relayout(); update(); }
 static QString RouteText( int relayed ) { return relayed == 0 ? "direct" : relayed == 1 ? "relay" : QString(); }
 void GamingOverlay::relayout() {
-	double s = scale_; SessionSummary ss = b_->sessionSummary(); head_ = "GameLink";
+	double s = scale_; SessionSummary ss = b_->sessionSummary(); auto onlineFriends = b_->overlayFriends(); head_ = onlineFriends.isEmpty() ? QString( "Friends" ) : QString( "Friends  \u00b7  %1 online" ).arg( onlineFriends.size() );
 	if( !ss.serviceReachable ) sess_ = "GameLink is not running"; else if( ss.inSession ) { QString st = ss.state == "hosting" ? "Hosting" : ss.state == "lan" ? "Local network" : "In a session"; sess_ = st + ( ss.game.isEmpty() ? QString() : " · " + ss.game ) + QString( " · %1 player%2" ).arg( ss.members ).arg( ss.members == 1 ? "" : "s" ) + " · Virtual LAN " + ss.vip; } else sess_ = "Not in a session";
 	ping_.clear(); if( ss.inSession ) { auto peers = b_->sessionPeers(); int n = 0, sum = 0, worst = 0, direct = 0, relay = 0; for( auto &p : peers ) { if( p.pingMs >= 0 ) { ++n; sum += p.pingMs; worst = qMax( worst, p.pingMs ); } if( p.relayed == 0 ) ++direct; else if( p.relayed == 1 ) ++relay; }
 		if( n == 0 ) ping_ = "Ping: Not measured"; else { QString route = relay == 0 && direct > 0 ? "direct" : direct == 0 && relay > 0 ? "relay" : relay > 0 ? "direct and relay" : QString(); ping_ = QString( "Ping: %1 ms average (worst %2 ms)" ).arg( sum / n ).arg( worst ) + ( route.isEmpty() ? QString() : " · " + route ); } }
 	rows_.clear(); int W = int( 300 * s ), pad = int( 10 * s ), lineH = int( 18 * s ), y = pad; int headerH = int( 22 * s ); y += headerH; y += lineH; if( !ping_.isEmpty() ) y += lineH; exp_ = QRect( W - pad - int( 22 * s ), pad, int( 22 * s ), int( 22 * s ) ); details_ = QRect();
-	hidden_ = 0; if( !compact_ ) { auto fr = b_->overlayFriends(); int rowH = int( 40 * s ), shown = 0; y += int( 6 * s ); const int maxRows = 6;
-		for( auto &f : fr ) { if( shown >= maxRows ) { ++hidden_; continue; } Row r; r.key = f.key; r.name = f.name; r.status = f.status == "ingame" ? QString( "In game" ) + ( f.game.isEmpty() ? QString() : " · " + f.game ) : f.status == "away" ? QString( "Away" ) : QString( "Online" );
-			r.pingText = f.pingMs >= 0 ? QString::number( f.pingMs ) + " ms" + ( RouteText( f.relayed ).isEmpty() ? QString() : " · " + RouteText( f.relayed ) ) : QString( "Not measured" ); r.reason = b_->overlayJoinBlockReason( f.key ); r.enabled = r.reason.isEmpty();
-			r.r = QRect( pad, y, W - 2 * pad, rowH ); r.join = QRect( r.r.right() - int( 54 * s ), r.r.top() + int( 8 * s ), int( 54 * s ), int( 24 * s ) ); rows_.append( r ); y += rowH; ++shown; }
-		if( fr.isEmpty() ) y += lineH; if( hidden_ ) y += lineH; details_ = QRect( pad, y, int( 120 * s ), lineH ); y += lineH; if( showDetails_ ) y += lineH * qMax( 1, qMin( 6, int( b_->sessionPeers().size() ) ) ); }
+	hidden_ = 0; rows_.clear(); offline_.clear(); sections_.clear(); hint_.clear(); hintR_ = QRect();
+	if( !compact_ ) { QList<OverlayFriend> inGame, online; for( auto &f : onlineFriends ) ( f.status == "ingame" ? inGame : online ).append( f ); auto offlineFriends = b_->overlayOfflineFriends();
+		int rowH = int( 40 * s ), shown = 0; y += int( 6 * s ); const int maxRows = 8; qint64 now = QDateTime::currentMSecsSinceEpoch(); int btnH = int( 24 * s );
+		auto group = [&]( const QString &title, const QList<OverlayFriend> &list, bool isOnline ) {
+			if( list.isEmpty() ) return; sections_.append( { QRect( pad, y, W - 2 * pad, lineH ), QString( "%1  \u2014  %2" ).arg( title ).arg( list.size() ) } ); y += lineH;
+			for( auto &f : list ) { if( shown >= maxRows ) { ++hidden_; continue; } Row r; r.key = f.key; r.name = f.name; r.r = QRect( pad, y, W - 2 * pad, rowH );
+				if( isOnline ) { r.status = f.status == "ingame" ? QString( "In game" ) + ( f.game.isEmpty() ? QString() : " \u00b7 " + f.game ) : f.status == "away" ? QString( "Away" ) : QString( "Online" );
+					r.pingText = f.pingMs >= 0 ? QString::number( f.pingMs ) + " ms" + ( RouteText( f.relayed ).isEmpty() ? QString() : " \u00b7 " + RouteText( f.relayed ) ) : QString( "Not measured" ); r.reason = b_->overlayJoinBlockReason( f.key ); r.enabled = r.reason.isEmpty();
+					r.inviteReason = b_->overlayInviteBlockReason( f.key ); r.inviteEnabled = r.inviteReason.isEmpty(); auto at = invitedAt_.find( f.key ); r.invited = at != invitedAt_.end() && now - at.value() < 30000;
+					r.join = QRect( r.r.right() - int( 54 * s ), r.r.top() + int( 8 * s ), int( 54 * s ), btnH ); r.invite = QRect( r.join.left() - int( 6 * s ) - int( 60 * s ), r.join.top(), int( 60 * s ), btnH ); rows_.append( r ); }
+				else { r.status = "Offline"; offline_.append( r ); }
+				y += rowH; ++shown; } };
+		group( "In game", inGame, true ); group( "Online", online, true ); group( "Offline", offlineFriends, false );
+		if( onlineFriends.isEmpty() && offlineFriends.isEmpty() ) y += lineH; if( hidden_ ) y += lineH; details_ = QRect( pad, y, int( 120 * s ), lineH ); y += lineH; if( showDetails_ ) y += lineH * qMax( 1, qMin( 6, int( b_->sessionPeers().size() ) ) );
+		hint_ = QString( "%1 to show or hide this overlay" ).arg( b_->settings().gaming.hotkey.enabled ? b_->settings().gaming.hotkey.text() : QString( "The shortcut" ) ); hintR_ = QRect( pad, y, W - 2 * pad, lineH ); y += lineH; }
 	setFixedSize( W, y + pad ); setAccessibleName( "Gaming overlay" ); setAccessibleDescription( sess_ + ( ping_.isEmpty() ? QString() : ". " + ping_ ) );
 }
-Hit GamingOverlay::hitTest( const QPoint &p ) const { if( exp_.contains( p ) ) return Hit::Control; if( !compact_ && details_.contains( p ) ) return Hit::Control; for( auto &r : rows_ ) if( r.join.contains( p ) ) return Hit::Control; if( QRect( 0, 0, width(), int( 22 * scale_ + 10 * scale_ ) ).contains( p ) ) return Hit::Drag; return Hit::Transparent; }
+Hit GamingOverlay::hitTest( const QPoint &p ) const { if( exp_.contains( p ) ) return Hit::Control; if( !compact_ && details_.contains( p ) ) return Hit::Control; for( auto &r : rows_ ) if( r.join.contains( p ) || r.invite.contains( p ) ) return Hit::Control; if( QRect( 0, 0, width(), int( 22 * scale_ + 10 * scale_ ) ).contains( p ) ) return Hit::Drag; return Hit::Transparent; }
 void GamingOverlay::control( const QPoint &p ) {
 	if( exp_.contains( p ) ) { emit compactWanted( !compact_ ); return; } if( details_.contains( p ) && !compact_ ) { showDetails_ = !showDetails_; refresh(); return; }
-	for( auto &r : rows_ ) if( r.join.contains( p ) ) { if( r.enabled ) b_->overlayJoin( r.key ); return; }   // a disabled Join does nothing (its reason is shown); an enabled one asks the real backend
+	for( auto &r : rows_ ) { if( r.invite.contains( p ) ) { if( r.inviteEnabled && !r.invited && b_->overlayInvite( r.key ) ) { invitedAt_[r.key] = QDateTime::currentMSecsSinceEpoch(); refresh(); } return; }   // a disabled Invite does nothing (its reason is shown); an enabled one sends the invitation once
+		if( r.join.contains( p ) ) { if( r.enabled ) b_->overlayJoin( r.key ); return; } }   // a disabled Join does nothing (its reason is shown); an enabled one asks the real backend
 }
 void GamingOverlay::paintEvent( QPaintEvent * ) {
 	QPainter p( this ); p.setRenderHint( QPainter::Antialiasing ); double s = scale_; p.setPen( Qt::NoPen ); p.setBrush( QColor( 17, 18, 20, 215 ) ); p.drawRoundedRect( rect(), 12 * s, 12 * s ); int pad = int( 10 * s ), lineH = int( 18 * s ), y = pad;
 	p.setPen( theme::text ); p.setFont( theme::font( int( 13 * s ), true ) ); p.drawText( QRect( pad, y, width() - 2 * pad - int( 30 * s ), int( 22 * s ) ), Qt::AlignVCenter, head_ ); DrawIcon( p, compact_ ? Icon::Plus : Icon::Back, exp_.adjusted( 4 * s, 4 * s, -4 * s, -4 * s ), theme::dim ); y += int( 22 * s );
 	p.setFont( theme::font( int( 10 * s ) ) ); bool ok = b_->sessionSummary().inSession; p.setPen( ok ? theme::text : theme::dim ); p.drawText( QRect( pad, y, width() - 2 * pad, lineH ), Qt::AlignVCenter, p.fontMetrics().elidedText( sess_, Qt::ElideRight, width() - 2 * pad ) ); y += lineH;
 	if( !ping_.isEmpty() ) { p.setPen( ping_.contains( "Not measured" ) ? theme::dim : theme::text ); p.drawText( QRect( pad, y, width() - 2 * pad, lineH ), Qt::AlignVCenter, ping_ ); y += lineH; }
-	if( compact_ ) return; auto fr = b_->overlayFriends();
-	for( auto &r : rows_ ) { QPixmap pm; QString id = r.key; for( auto &f : fr ) if( f.key == r.key ) pm = f.pfp; int ad = int( 28 * s ); DrawAvatar( p, QRectF( r.r.left(), r.r.top() + int( 6 * s ), ad, ad ), id, r.name, pm );   // Chat's picture and name
-		p.setPen( theme::text ); p.setFont( theme::font( int( 11 * s ), true ) ); p.drawText( QRect( r.r.left() + ad + int( 8 * s ), r.r.top(), r.join.left() - r.r.left() - ad - int( 12 * s ), int( 18 * s ) ), Qt::AlignVCenter, p.fontMetrics().elidedText( r.name, Qt::ElideRight, r.join.left() - r.r.left() - ad - int( 12 * s ) ) );
-		p.setFont( theme::font( int( 9 * s ) ) ); p.setPen( r.status.startsWith( "In game" ) ? theme::speaking : theme::dim ); p.drawText( QRect( r.r.left() + ad + int( 8 * s ), r.r.top() + int( 17 * s ), r.join.left() - r.r.left() - ad - int( 12 * s ), int( 12 * s ) ), Qt::AlignVCenter, p.fontMetrics().elidedText( r.status, Qt::ElideRight, r.join.left() - r.r.left() - ad - int( 12 * s ) ) );
-		p.setPen( r.pingText == "Not measured" ? theme::dim : theme::text ); p.drawText( QRect( r.r.left() + ad + int( 8 * s ), r.r.top() + int( 28 * s ), r.join.left() - r.r.left() - ad - int( 12 * s ), int( 12 * s ) ), Qt::AlignVCenter, r.pingText );
-		p.setPen( Qt::NoPen ); p.setBrush( r.enabled ? theme::speaking : QColor( 0x3a, 0x3d, 0x44 ) ); p.drawRoundedRect( r.join, 12 * s, 12 * s ); p.setPen( r.enabled ? Qt::white : theme::dim ); p.setFont( theme::font( int( 10 * s ), true ) ); p.drawText( r.join, Qt::AlignCenter, "Join" );
-		if( !r.enabled ) { p.setFont( theme::font( int( 8 * s ) ) ); p.setPen( theme::dim ); p.drawText( QRect( r.join.left() - int( 70 * s ), r.join.bottom(), int( 124 * s ), int( 12 * s ) ), Qt::AlignRight | Qt::AlignVCenter, p.fontMetrics().elidedText( r.reason, Qt::ElideRight, int( 124 * s ) ) ); } }   // a short reason instead of a dead button
-	int endY = rows_.isEmpty() ? y + int( 6 * s ) : rows_.last().r.bottom(); if( rows_.isEmpty() ) { p.setPen( theme::dim ); p.setFont( theme::font( int( 10 * s ) ) ); p.drawText( QRect( pad, endY, width() - 2 * pad, lineH ), Qt::AlignVCenter, "No friends online" ); endY += lineH; }
-	if( hidden_ ) { p.setPen( theme::dim ); p.drawText( QRect( pad, endY, width() - 2 * pad, lineH ), Qt::AlignVCenter, QString( "+%1 more online" ).arg( hidden_ ) ); endY += lineH; }
+	if( compact_ ) return; auto fr = b_->overlayFriends(); auto off = b_->overlayOfflineFriends();
+	p.setFont( theme::font( int( 9 * s ), true ) ); p.setPen( theme::dim ); for( auto &sec : sections_ ) p.drawText( sec.r, Qt::AlignVCenter, sec.text.toUpper() );   // Steam-style groups
+	auto button = [&]( const QRect &rc, const QString &label, bool on, bool accent ) { p.setPen( Qt::NoPen ); p.setBrush( on ? ( accent ? theme::accent : theme::speaking ) : QColor( 0x3a, 0x3d, 0x44 ) ); p.drawRoundedRect( rc, 12 * s, 12 * s ); p.setPen( on ? Qt::white : theme::dim ); p.setFont( theme::font( int( 10 * s ), true ) ); p.drawText( rc, Qt::AlignCenter, label ); };
+	auto drawRow = [&]( const Row &r, const QPixmap &pm, bool online, const QString &status ) { int ad = int( 28 * s ); QRect av( r.r.left(), r.r.top() + int( 6 * s ), ad, ad ); DrawAvatar( p, QRectF( av ), r.key, r.name, pm );   // Chat's picture and name
+		QColor dot = !online ? QColor( 0x6b, 0x70, 0x78 ) : status.startsWith( "In game" ) ? theme::accent : status == "Away" ? QColor( 0xe0, 0xb0, 0x40 ) : theme::speaking; int dd = int( 9 * s ); p.setPen( QPen( QColor( 17, 18, 20 ), 2 * s ) ); p.setBrush( dot ); p.drawEllipse( QRect( av.right() - dd + int( 2 * s ), av.bottom() - dd + int( 2 * s ), dd, dd ) );   // presence dot
+		int textL = r.r.left() + ad + int( 8 * s ), textR = ( online ? r.invite.left() : r.r.right() ) - int( 6 * s ); p.setPen( online ? theme::text : theme::dim ); p.setFont( theme::font( int( 11 * s ), true ) ); p.drawText( QRect( textL, r.r.top(), textR - textL, int( 18 * s ) ), Qt::AlignVCenter, p.fontMetrics().elidedText( r.name, Qt::ElideRight, textR - textL ) );
+		p.setFont( theme::font( int( 9 * s ) ) ); p.setPen( status.startsWith( "In game" ) ? theme::speaking : theme::dim ); p.drawText( QRect( textL, r.r.top() + int( 17 * s ), textR - textL, int( 12 * s ) ), Qt::AlignVCenter, p.fontMetrics().elidedText( status, Qt::ElideRight, textR - textL ) );
+		if( online && r.pingText != "Not measured" ) { p.setPen( theme::text ); p.drawText( QRect( textL, r.r.top() + int( 28 * s ), textR - textL, int( 12 * s ) ), Qt::AlignVCenter, r.pingText ); } };
+	for( auto &r : rows_ ) { QPixmap pm; for( auto &f : fr ) if( f.key == r.key ) pm = f.pfp; drawRow( r, pm, true, r.status );
+		button( r.invite, r.invited ? "Sent" : "Invite", r.inviteEnabled && !r.invited, true ); button( r.join, "Join", r.enabled, false );
+		if( !r.enabled && !r.inviteEnabled && !r.invited ) { p.setFont( theme::font( int( 8 * s ) ) ); p.setPen( theme::dim ); p.drawText( QRect( r.invite.left() - int( 64 * s ), r.join.bottom(), int( 184 * s ), int( 12 * s ) ), Qt::AlignRight | Qt::AlignVCenter, p.fontMetrics().elidedText( r.reason, Qt::ElideRight, int( 184 * s ) ) ); } }   // a short reason instead of two dead buttons
+	for( auto &r : offline_ ) { QPixmap pm; for( auto &f : off ) if( f.key == r.key ) pm = f.pfp; drawRow( r, pm, false, r.status ); }
+	int endY = ( !rows_.isEmpty() || !offline_.isEmpty() ) ? qMax( rows_.isEmpty() ? 0 : rows_.last().r.bottom(), offline_.isEmpty() ? 0 : offline_.last().r.bottom() ) : y + int( 6 * s ); if( rows_.isEmpty() && offline_.isEmpty() ) { p.setPen( theme::dim ); p.setFont( theme::font( int( 10 * s ) ) ); p.drawText( QRect( pad, endY, width() - 2 * pad, lineH ), Qt::AlignVCenter, "No friends yet" ); endY += lineH; }
+	if( hidden_ ) { p.setPen( theme::dim ); p.setFont( theme::font( int( 9 * s ) ) ); p.drawText( QRect( pad, endY, width() - 2 * pad, lineH ), Qt::AlignVCenter, QString( "+%1 more" ).arg( hidden_ ) ); endY += lineH; }
 	p.setPen( theme::accent ); p.setFont( theme::font( int( 9 * s ) ) ); p.drawText( details_, Qt::AlignVCenter, showDetails_ ? "Hide details" : "Details" ); int dy = details_.bottom();
 	if( showDetails_ ) { p.setPen( theme::dim ); auto peers = b_->sessionPeers(); int n = 0; for( auto &pe : peers ) { if( n++ >= 6 ) break; QString t = ( pe.name.isEmpty() ? pe.ip : pe.name + " (" + pe.ip + ")" ) + "  " + ( pe.pingMs >= 0 ? QString::number( pe.pingMs ) + " ms" : QString( "Not measured" ) ) + ( RouteText( pe.relayed ).isEmpty() ? QString() : " · " + RouteText( pe.relayed ) ); p.drawText( QRect( pad, dy, width() - 2 * pad, lineH ), Qt::AlignVCenter, p.fontMetrics().elidedText( t, Qt::ElideRight, width() - 2 * pad ) ); dy += lineH; } if( peers.isEmpty() ) p.drawText( QRect( pad, dy, width() - 2 * pad, lineH ), Qt::AlignVCenter, "Nobody else in the session" ); }
+	if( !hint_.isEmpty() ) { p.setPen( theme::dim ); p.setFont( theme::font( int( 8 * s ) ) ); p.drawText( hintR_, Qt::AlignVCenter, p.fontMetrics().elidedText( hint_, Qt::ElideRight, width() - 2 * pad ) ); }
 }
 // ---------------------------------------------------------------- manager
 OverlayManager::OverlayManager( ChatBackend *b, RegistrarFactory mk, QObject *parent ) : QObject( parent ), b_( b ), svc_( nullptr ) {
@@ -127,6 +145,7 @@ OverlayManager::OverlayManager( ChatBackend *b, RegistrarFactory mk, QObject *pa
 	gaming_ = new GamingOverlay( b ); voice_ = new VoiceOverlay( b ); for( OverlayBase *w : { static_cast<OverlayBase *>( gaming_ ), static_cast<OverlayBase *>( voice_ ) } ) { OverlayKind k = w->kind(); connect( w, &OverlayBase::moved, this, [this, k] { commit( k ); } ); connect( w, &OverlayBase::hideRequested, this, [this, k] { if( k == OverlayKind::Gaming ) gamingShown_ = false; else voiceShown_ = false; syncVisibility(); } );
 		connect( w, &OverlayBase::scaleWanted, this, [this, k]( double sc ) { Settings s = b_->settings(); cfg( s, k ).scale = sc; b_->setSettings( s ); apply(); } ); connect( w, &OverlayBase::compactWanted, this, [this, k]( bool c ) { Settings s = b_->settings(); cfg( s, k ).compact = c; b_->setSettings( s ); apply(); } ); }
 	connect( b_, &ChatBackend::voiceChanged, this, [this] { syncVisibility(); } );
+	{ auto *gate = new QTimer( this ); gate->setInterval( 1000 ); connect( gate, &QTimer::timeout, this, [this] { bool in = b_->sessionSummary().inSession; if( in != lastIn_ ) { lastIn_ = in; registerAll(); } } ); gate->start(); }   // a Shift+Tab-style shortcut is registered when a session starts and released when it ends
 	auto rescreen = [this] { for( OverlayBase *w : { static_cast<OverlayBase *>( gaming_ ), static_cast<OverlayBase *>( voice_ ) } ) if( w->isVisible() ) place( w, b_->settings().gaming, false ); };   // monitors changed: bring any window back onto a screen that exists
 	connect( qGuiApp, &QGuiApplication::screenAdded, this, rescreen ); connect( qGuiApp, &QGuiApplication::screenRemoved, this, rescreen ); apply();
 }
@@ -134,7 +153,7 @@ OverlayManager::~OverlayManager() { svc_.Release(); delete gaming_; delete voice
 OverlayWin &OverlayManager::cfg( Settings &s, OverlayKind k ) const { return k == OverlayKind::Gaming ? s.gaming : s.voiceOverlay; }
 void OverlayManager::registerAll() {
 	Settings s = b_->settings(); bool any = s.gaming.enabled || s.voiceOverlay.enabled;
-	auto one = [&]( ShortcutService::Id id, const OverlayWin &w ) { Shortcut sc = w.enabled ? w.hotkey : Shortcut::Disabled(); ShortcutCheck c = svc_.Apply( id, sc ); if( !c.ok() ) { emit message( svc_.NameOf( id ) + ": " + c.message ); svc_.Apply( id, Shortcut::Disabled() ); } };   // a refused shortcut is reported and left OFF: never forced, never silently replaced
+	auto one = [&]( ShortcutService::Id id, const OverlayWin &w ) { Shortcut sc = w.enabled && ( !GatedToSession( w.hotkey ) || b_->sessionSummary().inSession ) ? w.hotkey : Shortcut::Disabled(); /* Shift+Tab-style keys only while a session is active */ ShortcutCheck c = svc_.Apply( id, sc ); if( !c.ok() ) { emit message( svc_.NameOf( id ) + ": " + c.message ); svc_.Apply( id, Shortcut::Disabled() ); } };   // a refused shortcut is reported and left OFF: never forced, never silently replaced
 	one( ShortcutService::Gaming, s.gaming ); one( ShortcutService::Voice, s.voiceOverlay ); ShortcutCheck q = svc_.Apply( ShortcutService::Quit, any ? LegacyQuit() : Shortcut::Disabled() ); if( !q.ok() ) emit message( "Quit overlays (Ctrl+Shift+F11): " + q.message );
 }
 void OverlayManager::apply() {

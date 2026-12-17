@@ -28,7 +28,7 @@ struct Room {
 };
 // The shared network (members, rooms and chat that every participating PC keeps a signed copy of; core/netsync.h). Plain data for the Network window.
 struct NetMember { QString key, name, role, addr; bool online = false, me = false, coordinator = false; };
-struct NetRoom { QString id, name, desc; int unread = 0; };
+struct NetRoom { QString id, name, desc, creator, pictureMime; QByteArray picture; int unread = 0; };   // picture: PNG/JPEG bytes, empty = none
 struct NetJoinReq { QString key, name, addr; };
 struct NetMsg { QString id, authorKey, authorName, text; QDateTime time; };
 struct NetworkInfo {

@@ -98,13 +98,31 @@ bool ServiceCore::PrepareGame( const Json &req, std::string &err ) {
 	auto sc = compat::Scan( p );
 	if ( !sc.blockers.empty() ) { err = "GameLink will not modify this game: anti-cheat detected (" + sc.blockers[0] + ")"; return false; }
 	bool swapped = false;
+	std::string gmode = "bundled", gdir; if ( auto *g = req.get( "gbe" ) ) { if ( g->type != Json::Obj ) { err = "the Goldberg choice is malformed"; return false; } gmode = g->str( "mode", "bundled" ); gdir = g->str( "dir" ); }
+	if ( gmode != "bundled" && gmode != "custom" && gmode != "existing" ) { err = "unknown Goldberg choice \"" + gmode.substr( 0, 20 ) + "\" (use bundled, custom or existing)"; return false; }
 	if ( !sc.steamApiDlls.empty() ) {
 		if ( sc.alreadyEmulated && !sc.adoptable ) { err = "a different Steam emulator is already set up in this game; GameLink will not touch it"; return false; }
-		if ( !sc.adoptable && o_.gbeDir.empty() ) { err = "the Goldberg files are not installed (see scripts/fetch-gbe)"; return false; }
-		compat::InstallRequest r; r.gameDir = p; r.gbeDir = o_.gbeDir; r.gbeVersion = "bundled"; r.playerName = compat::SanitizeName( req.str( "name", "Player" ) ); r.playerPublicHex = identity_.PublicHex();
+		compat::InstallRequest r; r.gameDir = p; r.gbeDir = o_.gbeDir; r.gbeVersion = "bundled"; fs::path stage; struct StageGuard { fs::path p; ~StageGuard() { std::error_code e; if ( !p.empty() ) fs::remove_all( p, e ); } } sg;
+		if ( gmode == "existing" ) {   // adopt what the game already has: nothing is replaced
+			if ( !sc.adoptable ) { err = "You chose \"Use existing Goldberg\", but this game has no Goldberg of its own to use. Choose the bundled build or your own build for this game."; return false; }
+			r.gbeVersion = "existing";
+		} else if ( gmode == "custom" ) {
+			if ( sc.adoptable ) { err = "This game already has a Goldberg installed. GameLink will not replace it with your custom build; choose \"Use existing Goldberg\" for this game, or remove that Goldberg first."; return false; }
+			auto chk = compat::CheckGbeDir( fs::path( gdir ) ); if ( !chk.ok ) { err = "Your custom Goldberg build cannot be used: " + chk.error; return false; }
+			for ( auto &t : sc.targets ) {   // the build must have the DLL this game needs, in the game's own architecture
+				if ( t.arch == compat::Arch::X64 && !chk.x64.present ) { err = "This game uses a 64-bit steam_api64.dll, but your custom build has no 64-bit DLL (found: " + chk.summary + ")."; return false; }
+				if ( t.arch == compat::Arch::X86 && !chk.x86.present ) { err = "This game uses a 32-bit steam_api.dll, but your custom build has no 32-bit DLL (found: " + chk.summary + ")."; return false; }
+				if ( t.arch == compat::Arch::Unknown ) { err = "GameLink could not tell whether " + t.dll.generic_string() + " is 32-bit or 64-bit, so it will not replace it."; return false; }
+			}
+			std::error_code se; fs::path base = o_.stateFile.empty() ? fs::temp_directory_path( se ) : fs::path( o_.stateFile ).parent_path(); stage = base / ( "gbe-stage-" + std::to_string( (long long)std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::system_clock::now().time_since_epoch() ).count() ) ); sg.p = stage;
+			auto st = compat::StageGbe( chk, stage ); if ( !st.ok ) { err = "Your custom Goldberg build could not be prepared: " + st.error; return false; }
+			r.gbeDir = stage; r.gbeVersion = "custom:" + ( chk.x64.present ? chk.x64.sha256 : chk.x86.sha256 ).substr( 0, 12 );
+		} else if ( !sc.adoptable && o_.gbeDir.empty() ) { err = "the Goldberg files are not installed (see scripts/fetch-gbe)"; return false; }
+		r.playerName = compat::SanitizeName( req.str( "name", "Player" ) ); r.playerPublicHex = identity_.PublicHex();
 		r.broadcastPeers = { vlan::IpToString( network_ | ( ~0u >> prefix_ ) ), vlan::IpToString( network_ + 1 ) };   // virtual broadcast + the host (always .1)
-		auto res = compat::Install( r ); if ( !res.ok ) { err = "Steamworks setup failed: " + res.error; return false; }
-		if ( o_.log ) { o_.log( std::string( "game setup (" ) + ( res.mode.empty() ? "swap" : res.mode ) + ", layout " + sc.layout + "): " + std::to_string( res.actions.size() ) + " action(s)" ); for ( auto &a : res.actions ) o_.log( "  " + a ); }
+		auto res = compat::Install( r );
+		if ( !res.ok ) { auto rec = compat::Recover( p ); if ( o_.log ) o_.log( rec.ok ? "install failed; the game folder was rolled back" : "install failed; rollback problem: " + rec.error ); err = "Steamworks setup failed: " + res.error; return false; }   // a half-done install is undone here, not left for later
+		if ( o_.log ) { o_.log( std::string( "game setup (" ) + ( res.mode.empty() ? "swap" : res.mode ) + ", layout " + sc.layout + ", Goldberg " + gmode + "): " + std::to_string( res.actions.size() ) + " action(s)" ); for ( auto &a : res.actions ) o_.log( "  " + a ); }
 		swapped = true;
 	}
 	if ( guard.on && o_.endCaller ) o_.endCaller(); guard.on = false;   // back to SYSTEM for the firewall
@@ -424,6 +442,10 @@ std::string ServiceCore::DoCompat( const std::string &cmd, const Json &req ) {
 	if ( cmd == "compat_db" ) {
 		if ( !compatDb_ ) return Err( "the compatibility database is not configured" ); std::string out = "\"games\":["; bool first = true; for ( auto &r : compatDb_->All() ) { out += ( first ? "" : "," ) + compat::ReportToJson( r, false ); first = false; } return Ok( out + "]" );
 	}
+	if ( cmd == "compat_gbe_check" ) {   // read-only look at the user's own Goldberg folder; nothing is copied or changed
+		std::string d = req.str( "dir" ); bool imp0 = o_.beginCaller && o_.beginCaller(); if ( o_.beginCaller && !imp0 ) return Err( "cannot verify the calling user" ); struct G0 { const ServiceCore *c; bool on; ~G0() { if ( on && c->o_.endCaller ) c->o_.endCaller(); } } g0{ this, imp0 };
+		auto chk = compat::CheckGbeDir( fs::path( d ) ); ManageLog( "gbe-check", fs::path( d ).filename().string(), chk.ok, chk.ok ? chk.summary : chk.error ); return Ok( "\"check\":" + compat::GbeCheckToJson( chk ) );
+	}
 	std::string dir = req.str( "dir" ); std::error_code ec; fs::path p( dir );
 	if ( !p.is_absolute() || !fs::is_directory( p, ec ) ) return Err( "the game folder does not exist" );
 	bool imp = o_.beginCaller && o_.beginCaller(); if ( o_.beginCaller && !imp ) return Err( "cannot verify the calling user" );
@@ -442,6 +464,7 @@ std::string ServiceCore::DoCompat( const std::string &cmd, const Json &req ) {
 	}
 	if ( cmd == "compat_backup" || cmd == "compat_restore_backup" ) {
 		std::lock_guard<std::mutex> cg( cmdMu_ );   // not while a session is starting/ending and swapping this very folder
+		{ std::lock_guard<std::mutex> sg( stateMu_ ); std::error_code e1, e2; if ( !game_.dir.empty() && ( fs::equivalent( fs::path( game_.dir ), p, e1 ) || game_.dir == dir ) ) return Err( "A session is using this game right now. Leave the session first; the game's files are put back when you leave." ); (void)e2; }
 		compat::Result r; std::string id = req.str( "id" );
 		if ( cmd == "compat_backup" ) { r = compat::CreateBackup( p, &id, NowMs() ); ManageLog( "compat-backup", p.filename().string(), r.ok, r.ok ? id : r.error ); }
 		else { r = compat::RestoreBackup( p, id ); ManageLog( "compat-restore-backup", p.filename().string(), r.ok, r.ok ? id : r.error ); }

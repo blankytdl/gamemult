@@ -37,6 +37,7 @@ re-convergence, partition and heal, concurrent conflicting admin changes, owners
   **Hosting on a remote server now pins the key of a server you trusted.** A server you never confirmed is still used (as before) but a warning is added to the session; set the service option `requireTrustedServers` to refuse such servers.
   Limit: this protects against a changed or impostor server *after* the first contact; the first contact is only as safe as your comparison of the fingerprint with the owner's. Joining a *session* still needs that session's invite (host and network id); this only removes the need for an invite to trust the server.
 - **Calls, screen sharing and files for network rooms**: "Calls, screen & files..." in the Network window opens (creating it once, with the network's other members) the chat group of that room, where the existing voice/screen/file features work. Members who join the network later are not added to an existing group automatically.
+- **Room pictures** (`room.picture`): a PNG or JPEG of at most 48 KiB travels inside the log, so every member holds it (offline, after restarts, without the person who set it being online) and it is covered by the same signed, ordered, authorised events as everything else. Only the room's creator and administrators can set or remove it. The Network window's "Room picture..." scales any picture the user picks to at most 192x192 and re-encodes it under the limit (PNG, else JPEG at falling quality, else smaller); it shows as an icon in the room list. The log refuses other types, data that is not valid base64, content that does not match its declared type, and anything over the limit. Pictures are not shown on the Windows GUI page.
 - **Read markers**: `read.set` events (replicated), unread counts per room in the window, the open room counts as read.
 - A bug in the WIP14 patch is fixed: in `service_core.cpp` a `//` comment swallowed `in.adapterName = ...; in.timeoutMs = ...` in `vlan_test`, so the adapter and timeout were never read (two checks in `service_host_test` failed because of it).
 
@@ -44,8 +45,8 @@ re-convergence, partition and heal, concurrent conflicting admin changes, owners
 - **Not tested on real Windows PCs or over ZeroTier / Packet Raft / Hamachi / Radmin.** Run the three-PC procedure in `EXTERNAL-VLAN.md`, steps 13-16 below.
 - **Joining a GameLink session** still needs that session's invite; see "Use a server by its address" above for what changed.
 - **Network rooms carry text**; calls, screen sharing and files go through the linked chat group (above), not through the log.
-- **The replicated log is not yet fed by the Windows GUI's External VLAN page** (a separate process): members/rooms/coordinator are shown in the chat app's Network window.
-- **Room pictures** are not implemented. Room name/description/guest-posting exist in the log but only name and creation have UI.
+- **Windows GUI External VLAN page**: its "Shared network" view is read-only (snapshot from the chat, see `EXTERNAL-VLAN.md`); managing the network is in the chat's Network window.
+- Room name, description and guest-posting exist in the log, but only name and creation have UI.
 - **No Layer-2.** Wintun is a layer-3 adapter; games that need raw Ethernet/ARP still do not work. Unchanged.
 - The coordinator currently only decides who is preferred and the endpoint list shown/tried first; it does not yet run a relay.
 

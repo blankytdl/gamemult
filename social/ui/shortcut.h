@@ -29,7 +29,10 @@ struct ShortcutCheck { ShortcutIssue issue = ShortcutIssue::None; QString messag
 struct NamedShortcut { QString name; Shortcut s; };         // something that already owns a combination (the other overlay, the legacy quit key, other GameLink shortcuts)
 ShortcutCheck ValidateShortcut( const Shortcut &s, const QList<NamedShortcut> &taken );
 constexpr unsigned kDefaultGamingMods = ModCtrl | ModShift, kDefaultGamingVk = 0x79 /*F10*/, kDefaultVoiceVk = 0x78 /*F9*/, kLegacyQuitVk = 0x7A /*F11*/;
-inline Shortcut DefaultGaming() { return Shortcut::Make( kDefaultGamingMods, kDefaultGamingVk ); }
+inline Shortcut DefaultGaming() { return Shortcut::Make( ModShift, 0x09 /*Tab*/ ); }   // Shift+Tab, like the Steam overlay
+inline Shortcut OldDefaultGaming() { return Shortcut::Make( kDefaultGamingMods, kDefaultGamingVk ); }   // Ctrl+Shift+F10: the default before; a stored copy of it moves to the new default
+// Shortcuts without Ctrl, Alt or the Windows key (Shift+Tab, Shift+letter...) are ordinary typing and navigation keys: a global hotkey would take them from every program, so these are registered only while a session is active.
+inline bool GatedToSession( const Shortcut &s ) { return s.enabled && !( s.mods & ( ModCtrl | ModAlt | ModWin ) ); }
 inline Shortcut DefaultVoice() { return Shortcut::Make( kDefaultGamingMods, kDefaultVoiceVk ); }
 inline Shortcut LegacyQuit() { return Shortcut::Make( kDefaultGamingMods, kLegacyQuitVk ); }
 

@@ -32,7 +32,7 @@ struct NetEvent { std::string id, net, author, type, body, sig; std::vector<std:
 enum class Role { None = 0, Guest = 1, Member = 2, Admin = 3, Owner = 4 };
 const char *RoleName( Role r ); bool ParseRole( const std::string &s, Role &out );
 struct MemberState { std::string key, name; Role role = Role::None; bool present = false; };
-struct RoomState { std::string id, name, desc, creator; bool guestsMayPost = false; };            // id = id of the room.create event
+struct RoomState { std::string id, name, desc, creator; bool guestsMayPost = false; std::string pictureMime, pictureData; /* base64 of a PNG/JPEG of at most kMaxPictureBytes; empty = none */ };            // id = id of the room.create event
 struct ChatMsg { std::string id, room, author, text; int64_t ts = 0; };                           // id = event id (stable, unique); ts = the author's claimed time (display only, never used for ordering)
 struct NetState { std::string netId, name, owner; std::map<std::string, MemberState> members; std::map<std::string, RoomState> rooms; std::map<std::string, std::vector<ChatMsg>> messages; std::map<std::string, std::map<std::string, std::string>> reads;   /* room -> member -> id of the last message that member has read */ std::set<std::string> equivocators; };
 enum class AddResult { Added, Duplicate, Pending, BadShape, BadId, BadSignature, WrongNetwork };   // Pending: parents not here yet; kept and applied when they arrive
@@ -42,6 +42,9 @@ std::string BodyGenesis( const std::string &netName, const std::string &ownerNam
 std::string BodyMemberAdd( const std::string &key, const std::string &name, Role role ); std::string BodyMemberRemove( const std::string &key ); std::string BodyMemberName( const std::string &name );
 std::string BodyRoleSet( const std::string &key, Role role ); std::string BodyRoomCreate( const std::string &name, const std::string &desc, bool guestsMayPost );
 std::string BodyRoomUpdate( const std::string &room, const std::string *name, const std::string *desc, const bool *guestsMayPost ); std::string BodyReadSet( const std::string &room, const std::string &msgId );
+std::string BodyRoomPicture( const std::string &room, const std::string &mime, const std::string &base64 );   // base64 "" = remove the picture
+std::string Base64Encode( const std::string &raw ); bool Base64Decode( const std::string &text, std::string &raw );   // strict: standard alphabet, padding required, no whitespace
+constexpr size_t kMaxPictureBytes = 49152;
 std::string BodyMsg( const std::string &room, const std::string &text );
 
 class NetLog {

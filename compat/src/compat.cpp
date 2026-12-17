@@ -291,8 +291,13 @@ Result Install( const InstallRequest &q ) {
 		return Adopt( q, sc, false, Manifest() );   // plain Goldberg already installed: configure it in place
 	}
 	if ( sc.steamApiDlls.empty() ) return fail( "no steam_api.dll / steam_api64.dll found in the game folder" );
-	if ( !fs::is_regular_file( q.gbeDir / "x64" / "steam_api64.dll", ec ) || !fs::is_regular_file( q.gbeDir / "x86" / "steam_api.dll", ec ) ) return fail( "bundled GBE files are missing" );
-	if ( PeArch( q.gbeDir / "x64" / "steam_api64.dll" ) != Arch::X64 || PeArch( q.gbeDir / "x86" / "steam_api.dll" ) != Arch::X86 ) return fail( "bundled GBE files have the wrong architecture" );
+	{   // the Goldberg build must have the DLL of each architecture THIS game uses (a user's own build may be x64-only or x86-only); an unknown architecture needs both, as before
+		bool need64 = false, need86 = false, unknown = false; for ( auto &t : sc.targets ) { if ( t.arch == Arch::X64 ) need64 = true; else if ( t.arch == Arch::X86 ) need86 = true; else unknown = true; }
+		if ( sc.targets.empty() || unknown ) need64 = need86 = true;
+		if ( ( need64 && !fs::is_regular_file( q.gbeDir / "x64" / "steam_api64.dll", ec ) ) || ( need86 && !fs::is_regular_file( q.gbeDir / "x86" / "steam_api.dll", ec ) ) ) return fail( "bundled GBE files are missing" );
+	}
+	{ bool h64 = fs::is_regular_file( q.gbeDir / "x64" / "steam_api64.dll", ec ), h86 = fs::is_regular_file( q.gbeDir / "x86" / "steam_api.dll", ec );   // every file that is there must be the architecture its place promises
+		if ( ( h64 && PeArch( q.gbeDir / "x64" / "steam_api64.dll" ) != Arch::X64 ) || ( h86 && PeArch( q.gbeDir / "x86" / "steam_api.dll" ) != Arch::X86 ) ) return fail( "bundled GBE files have the wrong architecture" ); }
 
 	Manifest old; bool hadOld = LoadManifest( q.gameDir, old ) && old.status == "installed";
 	struct Plan { fs::path rel; Arch arch; fs::path gbeFile; std::string origSha, instSha, backupRel, gbeBytes; bool needBackup = false; std::string origBytes; };

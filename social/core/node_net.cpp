@@ -22,6 +22,7 @@ bool Node::NetApprove( const std::string &key, Role role, std::string &err ) { S
 bool Node::NetReject( const std::string &key ) { Scope s( *this ); return net_->RejectJoin( key ); }
 bool Node::NetRemove( const std::string &key, std::string &err ) { Scope s( *this ); return net_->RemoveMember( key, err ); }
 bool Node::NetSetRole( const std::string &key, Role role, std::string &err ) { Scope s( *this ); return net_->SetRole( key, role, err ); }
+bool Node::NetSetRoomPicture( const std::string &room, const std::string &b, std::string &err ) { Scope s( *this ); return net_->SetRoomPicture( room, b, err ); }
 bool Node::NetMarkRead( const std::string &room, std::string &err ) { Scope s( *this ); return net_->MarkRead( room, err ); }
 bool Node::NetCreateRoom( const std::string &name, const std::string &desc, bool g, std::string &roomId, std::string &err ) { Scope s( *this ); return net_->CreateRoom( name, desc, g, roomId, err ); }
 bool Node::NetSend( const std::string &room, const std::string &text, std::string &msgId, std::string &err ) { Scope s( *this ); return net_->SendMessage( room, text, msgId, err ); }

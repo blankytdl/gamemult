@@ -21,6 +21,14 @@ static std::string Cell( int id, int r, int c ) { wchar_t b[512] = {}; LVITEMW i
 static void SelRow( int id, int r ) { if ( g_trace ) { fprintf( stderr, "    sel %d %d\n", id, r ); fflush( stderr ); } LVITEMW s{}; s.stateMask = s.state = LVIS_SELECTED | LVIS_FOCUSED; SendMessageW( F( id ), LVM_SETITEMSTATE, r, (LPARAM)&s ); }
 static void GoTab( int i ) { TabCtrl_SetCurSel( g_tabCtl, i ); NMHDR nh{ g_tabCtl, (UINT_PTR)ID_TAB, TCN_SELCHANGE }; SendMessageW( g_hwnd, WM_NOTIFY, ID_TAB, (LPARAM)&nh ); }
 static bool Until( const std::function<bool()> &f, int ms = 6000 ) { for ( int t = 0; t < ms; t += 50 ) { if ( f() ) return true; Sleep( 50 ); } return f(); }
+
+// A screenshot of the whole window as a BMP (env GL_SHOT_DIR names the folder; without it nothing is written): to see what a state really looks like.
+static void Shot( const char *name ) {
+	wchar_t d[MAX_PATH]; if ( !GetEnvironmentVariableW( L"GL_SHOT_DIR", d, MAX_PATH ) ) return; RECT rc; GetWindowRect( g_hwnd, &rc ); int w = rc.right - rc.left, h = rc.bottom - rc.top; HDC sdc = GetDC( nullptr ); HDC mdc = CreateCompatibleDC( sdc ); HBITMAP bmp = CreateCompatibleBitmap( sdc, w, h ); HGDIOBJ old = SelectObject( mdc, bmp );
+	SetForegroundWindow( g_hwnd ); RedrawWindow( g_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW ); Sleep( 400 ); BitBlt( mdc, 0, 0, w, h, sdc, rc.left, rc.top, SRCCOPY | CAPTUREBLT ); BITMAPINFOHEADER bi{}; bi.biSize = sizeof bi; bi.biWidth = w; bi.biHeight = -h; bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = BI_RGB; std::vector<char> px( (size_t)w * h * 4 ); GetDIBits( mdc, bmp, 0, h, px.data(), (BITMAPINFO *)&bi, DIB_RGB_COLORS );
+	std::wstring path = std::wstring( d ) + L"\\" + std::wstring( name, name + strlen( name ) ) + L".bmp"; if ( FILE *f = _wfopen( path.c_str(), L"wb" ) ) { BITMAPFILEHEADER fh{}; fh.bfType = 0x4D42; fh.bfOffBits = sizeof fh + sizeof bi; fh.bfSize = (DWORD)( fh.bfOffBits + px.size() ); bi.biHeight = -h; fwrite( &fh, sizeof fh, 1, f ); fwrite( &bi, sizeof bi, 1, f ); fwrite( px.data(), 1, px.size(), f ); fclose( f ); }
+	SelectObject( mdc, old ); DeleteObject( bmp ); DeleteDC( mdc ); ReleaseDC( nullptr, sdc );
+}
 static std::string Svc( const std::string &req ) { return PipeCall( req ); }
 static void SetStatus( const std::string &fields ) {   // replace the fake service's status answer
 	Svc( Req( "_state" ).str( "json", "{\"ok\":true," + fields + "}" ).done() );
@@ -193,7 +201,8 @@ static void Scenarios() {
 		  SetWindowPos( g_hwnd, nullptr, w0.left, w0.top, w0.right - w0.left, w0.bottom - w0.top, SWP_NOZORDER | SWP_NOACTIVATE ); Until( [] { RECT pr, cr; GetClientRect( g_page[5], &pr ); GetClientRect( g_chatWnd, &cr ); return cr.right == pr.right && cr.bottom == pr.bottom; } ); }
 		ShowWindow( g_hwnd, SW_MINIMIZE ); Sleep( 200 ); ShowWindow( g_hwnd, SW_RESTORE ); EXPECT( Until( [] { return IsWindowVisible( g_chatWnd ) != 0; } ) && g_chat == CS_RUNNING && g_chatLaunches == 1, "minimize and restore keep the same chat" );
 		// the standalone button while embedded: refused, no second copy
-		OnCommand( B_CHATSTANDALONE, 0 ); EXPECT( logLines( "standalone" ) == 0 && BannerText().find( "already open in this window" ) != std::string::npos, "no second chat while one is embedded: '%s'", BannerText().c_str() );
+		GoTab( 0 ); OnCommand( B_CHATSTANDALONE, 0 ); EXPECT( logLines( "standalone" ) == 0 && g_tab == 5 && BannerText().find( "already open" ) == std::string::npos, "asking for the chat while it is embedded shows it, starts no second one and warns about nothing (tab=%d, '%s')", g_tab, BannerText().c_str() );
+		GoTab( 0 ); PostMessageW( g_hwnd, RegisterWindowMessageW( L"GameLink.ShowChat" ), 0, 0 ); EXPECT( Until( [] { return g_tab == 5; } ), "a second chat that finds this one asks for the Chat tab to be shown" );
 		// the chat dies: the tab says so, the rest of the app is fine, Retry starts one new copy
 		TerminateProcess( g_chatProc, 9 ); EXPECT( Until( [] { return g_chat == CS_FAILED; } ), "an unexpected exit is detected" ); GoTab( 5 );
 		EXPECT( Until( [] { return Vis( S_CHATMSG ) && T( S_CHATMSG ).find( "stopped unexpectedly" ) != std::string::npos && Vis( B_CHATRETRY ) && Vis( B_CHATSTANDALONE ) && Ena( B_CHATSTANDALONE ); }, 3000 ), "the tab explains it and offers Retry and 'own window': text='%s' msg=%d retry=%d own=%d ena=%d page=%d tab=%d", T( S_CHATMSG ).c_str(), (int)Vis( S_CHATMSG ), (int)Vis( B_CHATRETRY ), (int)Vis( B_CHATSTANDALONE ), (int)Ena( B_CHATSTANDALONE ), (int)pageVis( 5 ), g_tab );
@@ -236,7 +245,74 @@ static void Scenarios() {
 		EXPECT( Until( [&] { return CountCalls( "\"invite\":\"GL1-AUTO\"" ) > joinsBefore; }, 25000 ), "a saved network whose adapter came online is rejoined automatically" );
 		Svc( "{\"cmd\":\"_vready\",\"json\":\"[]\"}" ); ToIdle();
 	}
+	Section( "host failing: the Play page must come back whole" );
+	{
+		ToIdle(); GoTab( 0 ); Svc( "{\"cmd\":\"_hostmode\",\"mode\":\"fail\"}" ); Sleep( 2500 ); Shot( "play_idle" );
+		Click( B_HOST ); EXPECT( Until( [] { return BannerText().find( "port is already in use" ) != std::string::npos; } ), "the error is shown (%s)", BannerText().c_str() ); Sleep( 3000 ); Shot( "play_after_fail" );
+		EXPECT( Vis( B_HOST ) && Ena( B_HOST ) && Vis( B_JOIN ) && Vis( E_INVITE ) && Vis( C_GAME ) && !Vis( B_LEAVE ), "after a failed host the setup page is complete and usable again" );
+		Svc( "{\"cmd\":\"_hostmode\",\"mode\":\"slowfail\"}" ); Click( B_HOST ); Sleep( 1800 ); Shot( "play_while_starting" ); EXPECT( Until( [] { return BannerText().find( "router did not answer" ) != std::string::npos; }, 9000 ), "a slow failure ends with its error (%s)", BannerText().c_str() );
+		Sleep( 3000 ); Shot( "play_after_slowfail" ); EXPECT( Until( [] { return Vis( B_HOST ) && Ena( B_HOST ) && Vis( E_INVITE ) && Vis( C_GAME ) && !Vis( B_LEAVE ) && !Vis( S_SESSION ); } ), "after a slow failure too: host=%d en=%d invite=%d game=%d leave=%d session=%d", Vis( B_HOST ), Ena( B_HOST ), Vis( E_INVITE ), Vis( C_GAME ), Vis( B_LEAVE ), Vis( S_SESSION ) );
+		Svc( "{\"cmd\":\"_hostmode\",\"mode\":\"ok\"}" );
+	}
+	Section( "in the session: game name, Launch Game / Launch Again, Change Executable, no duplicate, no unwanted end" );
+	{
+		wchar_t gx[MAX_PATH * 2]; if ( !GetEnvironmentVariableW( L"GL_FAKE_GAME_EXE", gx, MAX_PATH * 2 ) ) { EXPECT( false, "GL_FAKE_GAME_EXE is not set: the in-session launch scenarios need the fake game" ); }
+		else {
+			std::wstring glog = []{ wchar_t l[MAX_PATH * 2] = {}; GetEnvironmentVariableW( L"GL_FAKE_GAME_LOG", l, MAX_PATH * 2 ); return std::wstring( l ); }(); DeleteFileW( glog.c_str() );
+			auto starts = [&]() { int n = 0; if ( FILE *f = _wfopen( glog.c_str(), L"r" ) ) { char b[64]; while ( fgets( b, sizeof b, f ) ) n++; fclose( f ); } return n; };
+			std::string gexe = U( gx ); g_set.exes[g_games[0].id] = gexe; SetEnvironmentVariableW( L"GL_FAKE_GAME_MS", L"60000" ); SetEnvironmentVariableW( L"GAMELINK_TEST_MINRUN_MS", L"0" );
+			ToIdle(); Auto( false ); Pick( C_GAME, 1 ); int leaves = CountCalls( "\"cmd\":\"leave\"" );
+			Click( B_HOST ); EXPECT( Until( [] { return Vis( S_SESSION ); } ), "hosting without 'start the game for me'" ); Sleep( 2500 );
+			EXPECT( starts() == 0, "nothing is launched by itself when the box is off" );
+			EXPECT( Vis( S_AGAME ) && T( S_AGAME ).find( "Spacewar" ) != std::string::npos && T( S_AGAME ).find( gexe ) != std::string::npos, "the session shows the game and its program: '%s'", T( S_AGAME ).c_str() );
+			EXPECT( Vis( B_LAUNCH ) && Ena( B_LAUNCH ) && T( B_LAUNCH ) == "Launch Game" && Vis( B_CHANGEEXE2 ) && Ena( B_CHANGEEXE2 ), "Launch Game and Change Executable are there: '%s'", T( B_LAUNCH ).c_str() ); Shot( "session_game_row" );
+			Click( B_LAUNCH ); EXPECT( Until( [&] { return starts() == 1; } ), "Launch Game starts the game once" ); EXPECT( Until( [] { return T( B_LAUNCH ) == "Game is running" && !Ena( B_LAUNCH ); } ), "while it runs the button says so and is off: '%s'", T( B_LAUNCH ).c_str() );
+			ManualLaunch(); Sleep( 1200 ); EXPECT( starts() == 1 && BannerText().find( "already running" ) != std::string::npos, "a second launch while it runs is refused and explained (starts=%d, '%s')", starts(), BannerText().c_str() );
+			if ( g_game.proc ) TerminateProcess( g_game.proc, 0 );   // the player closes the game
+			EXPECT( Until( [] { return BannerText().find( "session stays open" ) != std::string::npos; }, 10000 ), "closing a hand-started game does not end the session: '%s'", BannerText().c_str() );
+			EXPECT( CountCalls( "\"cmd\":\"leave\"" ) == leaves && Vis( B_LEAVE ), "no leave was sent" ); EXPECT( Until( [] { return T( B_LAUNCH ) == "Launch Again" && Ena( B_LAUNCH ); } ), "the button becomes Launch Again: '%s'", T( B_LAUNCH ).c_str() );
+			Click( B_LAUNCH ); EXPECT( Until( [&] { return starts() == 2; } ), "Launch Again starts it again, in the same session" ); if ( g_game.proc ) TerminateProcess( g_game.proc, 0 ); EXPECT( Until( [] { return GameActive() == false && Ena( B_LAUNCH ); }, 10000 ) );
+			g_set.exes[g_games[0].id] = "C:\\no\\such\\folder\\Game.exe"; RefreshLaunchUi(); Click( B_LAUNCH ); EXPECT( Until( [] { return BannerText().find( "program was not found" ) != std::string::npos && BannerText().find( "Change Executable" ) != std::string::npos; } ), "a missing program is explained and the fix is named: '%s'", BannerText().c_str() ); EXPECT( starts() == 2, "and nothing was started" ); EXPECT( Ena( B_CHANGEEXE2 ), "Change Executable is available to fix it" );
+			g_set.exes[g_games[0].id] = gexe; RefreshLaunchUi(); Click( B_LEAVE ); EXPECT( Until( [] { return Vis( B_HOST ); } ) ); ToIdle();
+			// "start the game for me" on: launched at once, and closing it ends the session as before
+			SetEnvironmentVariableW( L"GL_FAKE_GAME_MS", L"2500" ); Auto( true ); Pick( C_GAME, 1 ); leaves = CountCalls( "\"cmd\":\"leave\"" ); int before = starts(); Click( B_HOST ); EXPECT( Until( [] { return Vis( S_SESSION ); } ) );
+			EXPECT( Until( [&] { return starts() == before + 1; }, 15000 ), "automatic launch still works" ); EXPECT( Until( [&] { return CountCalls( "\"cmd\":\"leave\"" ) > leaves; }, 20000 ), "and its automatic end of the session too" ); EXPECT( Until( [] { return Vis( B_HOST ) && !Vis( L_PEERS ); } ) );
+			SetEnvironmentVariableW( L"GL_FAKE_GAME_MS", nullptr ); SetEnvironmentVariableW( L"GAMELINK_TEST_MINRUN_MS", nullptr ); g_set.exes.clear(); Auto( false ); Pick( C_GAME, 1 );
+		}
+	}
+	Section( "Goldberg build per game: bundled / my own build / the game's existing one" );
+	{
+		ToIdle(); Pick( C_GAME, 1 ); const std::string id = g_games[0].id; HWND cb = Ctl( C_GBE );
+		EXPECT( Ena( C_GBE ) && SendMessageW( cb, CB_GETCURSEL, 0, 0 ) == 0 && T( S_GBE ).find( "bundled build" ) != std::string::npos && !Ena( B_GBEDIR ), "a Steamworks game starts on the bundled build: '%s'", T( S_GBE ).c_str() );
+		Pick( C_GAME, 2 ); EXPECT( !Ena( C_GBE ) && T( S_GBE ).find( "Not used" ) != std::string::npos, "a LAN game has no Goldberg choice: '%s'", T( S_GBE ).c_str() ); Pick( C_GAME, 3 ); EXPECT( !Ena( C_GBE ), "nor does a blocked game" ); Pick( C_GAME, 1 );
+		Svc( "{\"cmd\":\"_reset\"}" ); Click( B_HOST ); EXPECT( Until( [] { return Vis( S_SESSION ); } ) ); EXPECT( CountCalls( "\"gbe\":{\"mode\":\"bundled\"" ) >= 1, "the request carries the choice (bundled)" ); Click( B_LEAVE ); EXPECT( Until( [] { return Vis( B_HOST ); } ) );
+		g_set.gbe[id] = { "existing", "" }; Pick( C_GAME, 1 ); EXPECT( SendMessageW( cb, CB_GETCURSEL, 0, 0 ) == 2 && T( S_GBE ).find( "already in the game folder" ) != std::string::npos && !Ena( B_GBEDIR ), "'existing' is shown: '%s'", T( S_GBE ).c_str() ); Svc( "{\"cmd\":\"_reset\"}" );
+		Click( B_HOST ); EXPECT( Until( [] { return Vis( S_SESSION ); } ) ); EXPECT( CountCalls( "\"gbe\":{\"mode\":\"existing\"" ) >= 1, "the request carries 'existing'" ); Click( B_LEAVE ); EXPECT( Until( [] { return Vis( B_HOST ); } ) );
+		g_set.gbe[id] = { "custom", "C:\\GBE\\mine" }; Pick( C_GAME, 1 ); EXPECT( SendMessageW( cb, CB_GETCURSEL, 0, 0 ) == 1 && Ena( B_GBEDIR ), "custom enables the folder button" ); CheckGbeFolder( g_games[0] ); EXPECT( Until( [] { return T( S_GBE ).find( "Found x64 + x86, gbe_fork test-build" ) != std::string::npos; } ), "the folder's contents are shown: '%s'", T( S_GBE ).c_str() ); Shot( "play_goldberg_custom" ); EXPECT( T( S_GBE ).find( "CPU compatibility not verified" ) != std::string::npos, "and the CPU check is never claimed" );
+		Svc( "{\"cmd\":\"_reset\"}" ); Click( B_HOST ); EXPECT( Until( [] { return Vis( S_SESSION ); } ) ); EXPECT( CountCalls( "\"gbe\":{\"mode\":\"custom\",\"dir\":\"C:" ) >= 1, "the request carries the custom folder" );
+		{ Settings keep = g_set; ChooseGbe( 0 ); EXPECT( g_set.gbe.count( id ) && g_set.gbe[id].mode == "custom" && BannerText().find( "Leave the session first" ) != std::string::npos, "the choice cannot be changed during a session: '%s'", BannerText().c_str() ); g_set = keep; }
+		Click( B_LEAVE ); EXPECT( Until( [] { return Vis( B_HOST ); } ) );
+		g_set.gbe[id] = { "custom", "C:\\bad\\folder" }; CheckGbeFolder( g_games[0] ); Pick( C_GAME, 1 ); EXPECT( Until( [] { return T( S_GBE ).find( "Not usable: steam_api64.dll is a 32-bit DLL" ) != std::string::npos; } ), "an unusable folder is explained, never silently replaced: '%s'", T( S_GBE ).c_str() );
+		{ Settings keep = g_set; SaveSettings(); Settings loaded; std::swap( loaded, g_set ); LoadSettings(); EXPECT( g_set.gbe.count( id ) && g_set.gbe[id].mode == "custom" && g_set.gbe[id].dir == "C:\\bad\\folder", "the choice survives a restart, per game" ); g_set = keep; }
+		g_set.gbe.clear(); SaveSettings(); Pick( C_GAME, 1 );
+	}
 	Section( "done" );
+	Section( "External VLAN tab: the shared network view (the chat's snapshot file; read-only)" );
+	{
+		ToIdle(); GoTab( 6 ); wchar_t tmp[MAX_PATH]; GetTempPathW( MAX_PATH, tmp ); std::wstring wp = std::wstring( tmp ) + L"gl_netview_test.json"; SetEnvironmentVariableW( L"GL_NETVIEW_FILE", wp.c_str() ); DeleteFileW( wp.c_str() );
+		auto Write = [&]( const std::string &body ) { FILE *f = _wfopen( wp.c_str(), L"wb" ); if ( f ) { fwrite( body.data(), 1, body.size(), f ); fclose( f ); } };
+		long long nowMs = (long long)time( nullptr ) * 1000; std::string k1( 64, 'a' ), k2( 64, 'b' ), k3( 64, 'c' );
+		EXPECT( Vis( B_VVCONN ) && Vis( B_VVNET ) && Vis( B_VTEST ) && !Vis( L_NMEMBERS ), "the page opens on the connection tools, with the two view buttons" ); EXPECT( !Ena( B_VVCONN ) && Ena( B_VVNET ), "the current view's button is the disabled one" );
+		Click( B_VVNET ); EXPECT( Until( [] { return Vis( L_NMEMBERS ) && !Vis( B_VTEST ) && !Vis( L_VADAPT ); } ), "switching hides the connection tools and shows the network" ); EXPECT( Until( [] { return T( S_NHEAD ).find( "not running" ) != std::string::npos || T( S_NHEAD ).find( "starting" ) != std::string::npos; } ), "no snapshot: it says the chat is not running or starting (%s)", T( S_NHEAD ).c_str() );
+		Write( "{\"v\":1,\"t\":" + std::to_string( nowMs ) + ",\"active\":true,\"waiting\":false,\"netId\":\"" + std::string( 64, '9' ) + "\",\"name\":\"movie club\",\"myRole\":\"owner\",\"coordinator\":\"" + k1 + "\",\"lastSync\":" + std::to_string( nowMs - 3000 ) + ",\"events\":9,\"pending\":0,\"equivocators\":0,\"members\":[{\"name\":\"Alice\",\"role\":\"owner\",\"online\":true,\"me\":true,\"coordinator\":true,\"addr\":\"\",\"key\":\"" + k1 + "\"},{\"name\":\"Bob\",\"role\":\"member\",\"online\":true,\"me\":false,\"coordinator\":false,\"addr\":\"10.77.0.3:47630\",\"key\":\"" + k2 + "\"},{\"name\":\"Cleo\",\"role\":\"admin\",\"online\":false,\"me\":false,\"coordinator\":false,\"addr\":\"\",\"key\":\"" + k3 + "\"}],\"rooms\":[{\"id\":\"r1\",\"name\":\"general\",\"unread\":2}],\"requests\":[{\"name\":\"dave\",\"key\":\"" + std::string( 64, 'd' ) + "\"}],\"endpoints\":[\"10.77.0.3:47630\"]}" );
+		EXPECT( Until( [] { return Rows( L_NMEMBERS ) == 3 && Rows( L_NROOMS ) == 1 && Rows( L_NREQS ) == 1; }, 8000 ), "members, rooms and join requests are listed (rows=%d/%d/%d)", Rows( L_NMEMBERS ), Rows( L_NROOMS ), Rows( L_NREQS ) );
+		EXPECT( Cell( L_NMEMBERS, 0, 0 ) == "Alice (you)" && Cell( L_NMEMBERS, 0, 1 ) == "Owner - coordinator" && Cell( L_NMEMBERS, 1, 2 ) == "Online" && Cell( L_NMEMBERS, 1, 3 ) == "10.77.0.3:47630" && Cell( L_NMEMBERS, 2, 2 ) == "Offline", "names, roles, coordinator, status and address" );
+		EXPECT( Cell( L_NROOMS, 0, 0 ) == "general" && Cell( L_NROOMS, 0, 1 ) == "2 new" && Cell( L_NREQS, 0, 0 ) == "dave", "room with unread count, and the waiting request" );
+		EXPECT( T( S_NHEAD ).find( "movie club" ) != std::string::npos && T( S_NHEAD ).find( "2 of 3 members online" ) != std::string::npos && T( S_NHEAD ).find( "Coordinator: Alice" ) != std::string::npos, "header: %s", T( S_NHEAD ).c_str() ); EXPECT( T( S_NDIAG ).find( "join request" ) != std::string::npos && T( S_NDIAG ).find( "10.77.0.3:47630" ) != std::string::npos, "diagnostics mention the request and the endpoint" );
+		Click( B_VVCONN ); EXPECT( Until( [] { return Vis( B_VTEST ) && !Vis( L_NMEMBERS ); } ), "back to the connection tools" ); Click( B_VVNET );
+		Write( "{\"v\":1,\"t\":" + std::to_string( nowMs - 120000 ) + ",\"active\":true,\"name\":\"movie club\",\"myRole\":\"owner\",\"members\":[{\"name\":\"Alice\",\"role\":\"owner\",\"online\":true,\"me\":true,\"key\":\"" + k1 + "\"}]}" ); EXPECT( Until( [] { return T( S_NHEAD ).find( "last report" ) != std::string::npos; }, 8000 ), "an old snapshot is shown as stale, not as live (%s)", T( S_NHEAD ).c_str() );
+		DeleteFileW( wp.c_str() ); SetEnvironmentVariableW( L"GL_NETVIEW_FILE", nullptr ); Click( B_VVCONN );
+	}
 }
 static LONG WINAPI CrashFilter( EXCEPTION_POINTERS *ep ) {   // prints where a crash happened (test build only)
 	fprintf( stderr, "CRASH code=%08lx at %p, access=%p\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress, ep->ExceptionRecord->NumberParameters > 1 ? (void *)ep->ExceptionRecord->ExceptionInformation[1] : nullptr );

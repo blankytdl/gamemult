@@ -25,6 +25,20 @@ struct BackupInfo { std::string id; int64_t createdMs = 0; int files = 0; };
 Result CreateBackup( const fs::path &gameDir, std::string *idOut, int64_t nowMs, int keep = 5 );   // keeps the newest `keep`, deletes older ones
 std::vector<BackupInfo> ListBackups( const fs::path &gameDir );                                  // newest first
 Result RestoreBackup( const fs::path &gameDir, const std::string &id );                          // verifies every stored hash first; writes only files the record says GameLink created
+// ---- the user's own Goldberg build (WIP19) -------------------------------------------------------------------------------------------------------------
+// A folder the user chose that holds their own steam_api64.dll (x64) and/or steam_api.dll (x86): in the folder itself, or in x64/ and x86/ below it (searched 3 levels deep;
+// if more than one candidate per architecture exists the folder is ambiguous and refused). Every file must be a PE of the architecture its name promises, and a Goldberg/GBE build
+// (not Valve's original, not another emulator family). Nothing is copied or installed here; StageGbe lays validated files out the way Install() expects (x64/steam_api64.dll, x86/steam_api.dll).
+struct GbeFileInfo { bool present = false; fs::path path; Arch arch = Arch::Unknown; uint64_t size = 0; std::string sha256, build; };   // build: the version/identity string found inside the DLL, "" if none
+struct GbeCheck {
+	bool ok = false; std::string error;                 // ok = usable for at least one architecture and nothing is wrong with what was found
+	GbeFileInfo x64, x86; std::string summary;          // summary: one line for the UI, e.g. "x64 + x86, gbe_fork 2024-07-xx"
+	std::string cpu = "unknown";                        // GameLink cannot prove a third-party DLL runs on a CPU without AVX2; this stays "unknown" (never "ok") without evidence
+	std::vector<Issue> issues;
+};
+GbeCheck CheckGbeDir( const fs::path &dir );
+Result StageGbe( const GbeCheck &check, const fs::path &stagingDir );   // copies the validated files into stagingDir/x64 and stagingDir/x86 (re-checking architecture and hash); never touches a game
+std::string GbeCheckToJson( const GbeCheck &c );
 // ---- reports and the local database --------------------------------------------------------------------------------------------------------------
 struct CompatReport { std::string title, gameDir, verdict, gbe; uint32_t appId = 0; int64_t at = 0; std::vector<Issue> issues; };   // verdict: ready | blocked | installed | needs-attention
 CompatReport BuildReport( const std::string &title, const fs::path &gameDir, const fs::path &gbeDir, int64_t nowMs );

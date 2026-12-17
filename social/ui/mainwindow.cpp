@@ -4,6 +4,7 @@
 #include "hotkeys.h"
 #include "watchpanel.h"
 #include "networkdialog.h"
+#include "netviewbridge.h"
 #include <QPushButton>
 #include <QStatusBar>
 #include "overlaysettings.h"
@@ -80,6 +81,7 @@ MainWindow::MainWindow( ChatBackend *b, QWidget *parent ) : QMainWindow( parent 
 		connect( b->watch(), &WatchController::notice, this, [this]( const QString &t ) { statusBar()->showMessage( t, 8000 ); } ); connect( watchPanel_, &WatchPanel::layoutChanged, this, [this] { updateWatchHeader(); } ); }
 	if ( b->networkAvailable() ) {   // the shared network: members, rooms and chat every PC keeps; opened from the status bar, so no existing layout changes
 		auto *netBtn = new QPushButton( "Network" ); netBtn->setFlat( true ); netBtn->setToolTip( "Shared network: members, rooms, who coordinates, join requests" ); statusBar()->addPermanentWidget( netBtn ); connect( netBtn, &QPushButton::clicked, this, [this] { showNetwork(); } );
+		netBridge_ = new NetViewBridge( b, this ); connect( netBridge_, &NetViewBridge::showNetworkRequested, this, [this] { showNetwork(); } );   // the Windows GUI page's "Open Network window"
 		connect( b, &ChatBackend::networkChanged, this, [this] { int n = b_->networkInfo().requests.size(); if ( n > lastNetReqs_ ) statusBar()->showMessage( "Someone asked to join your network. Open Network to approve.", 10000 ); lastNetReqs_ = n; } );
 	}
 	connect( header_->call_, &QAbstractButton::clicked, this, [this] { if ( cur_.isEmpty() ) return; if ( b_->voiceRoom().isEmpty() ) b_->joinVoice( cur_ ); else if ( b_->voiceRoom() == cur_ ) { chatShown_ = false; updateCallLayout(); } else { b_->leaveVoice(); b_->joinVoice( cur_ ); } } );

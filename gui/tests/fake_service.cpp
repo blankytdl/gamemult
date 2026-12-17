@@ -12,7 +12,7 @@
 using namespace gl;
 static std::mutex g_mu; static std::vector<std::string> g_calls;
 static std::string g_status = "{\"ok\":true,\"state\":\"idle\",\"vip\":\"\",\"adapter\":\"none\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null}";
-static std::string g_vready = "[]";
+static std::string g_vready = "[]", g_hostMode = "ok";   // g_hostMode: ok | fail (error at once) | slowfail (state "starting" for 4 s, then an error)
 static std::string g_friends = "{\"friends\":[],\"incoming\":[],\"outgoing\":[]}", g_lan = "[]";
 static const std::string K( char c ) { return std::string( 64, c ); }
 static std::string Handle( const std::string &line ) {
@@ -20,7 +20,9 @@ static std::string Handle( const std::string &line ) {
 	if ( c == "_state" ) { std::lock_guard<std::mutex> g( g_mu ); g_status = r.str( "json" ); return "{\"ok\":true}"; }
 	if ( c == "_friends" ) { std::lock_guard<std::mutex> g( g_mu ); g_friends = r.str( "json" ); return "{\"ok\":true}"; }
 	if ( c == "_lan" ) { std::lock_guard<std::mutex> g( g_mu ); g_lan = r.str( "json" ); return "{\"ok\":true}"; }
-	if ( c == "_reset" ) { std::lock_guard<std::mutex> g( g_mu ); g_calls.clear(); g_vready = "[]"; g_status = "{\"ok\":true,\"state\":\"idle\",\"vip\":\"\",\"adapter\":\"none\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null}"; g_friends = "{\"friends\":[],\"incoming\":[],\"outgoing\":[]}"; g_lan = "[]"; return "{\"ok\":true}"; }
+	if ( c == "compat_gbe_check" ) { std::string d = r.str( "dir" ); if ( d.find( "bad" ) != std::string::npos ) return "{\"ok\":true,\"check\":{\"ok\":false,\"error\":\"steam_api64.dll is a 32-bit DLL but its name says 64-bit.\",\"summary\":\"\",\"cpu\":\"unknown\"}}"; return "{\"ok\":true,\"check\":{\"ok\":true,\"summary\":\"x64 + x86, gbe_fork test-build\",\"cpu\":\"unknown\"}}"; }
+	if ( c == "_hostmode" ) { std::lock_guard<std::mutex> g( g_mu ); g_hostMode = r.str( "mode" ); return "{\"ok\":true}"; }
+	if ( c == "_reset" ) { std::lock_guard<std::mutex> g( g_mu ); g_hostMode = "ok"; g_calls.clear(); g_vready = "[]"; g_status = "{\"ok\":true,\"state\":\"idle\",\"vip\":\"\",\"adapter\":\"none\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null}"; g_friends = "{\"friends\":[],\"incoming\":[],\"outgoing\":[]}"; g_lan = "[]"; return "{\"ok\":true}"; }
 	if ( c == "_vready" ) { std::lock_guard<std::mutex> g( g_mu ); g_vready = r.str( "json" ); return "{\"ok\":true}"; }
 	if ( c == "_calls" ) { std::lock_guard<std::mutex> g( g_mu ); std::string o = "{\"ok\":true,\"calls\":["; for ( size_t i = 0; i < g_calls.size(); i++ ) o += ( i ? "," : "" ) + std::string( "\"" ) + JsonEscape( g_calls[i] ) + "\""; return o + "]}"; }
 	{ std::lock_guard<std::mutex> g( g_mu ); g_calls.push_back( line ); }
@@ -31,6 +33,9 @@ static std::string Handle( const std::string &line ) {
 	if ( c == "games" ) return "{\"ok\":true,\"games\":[{\"id\":\"steam:480\",\"title\":\"Spacewar\",\"dir\":\"C:\\\\Games\\\\Spacewar\",\"exe\":\"C:\\\\Games\\\\Spacewar\\\\sw.exe\",\"category\":\"steamworks\",\"profile\":\"\",\"appId\":480,\"emulated\":false,\"blockers\":[]},"
 		"{\"id\":\"dir:aa\",\"title\":\"Generals Zero Hour\",\"dir\":\"C:\\\\Games\\\\Generals\",\"exe\":\"C:\\\\Games\\\\Generals\\\\generals.exe\",\"category\":\"lan\",\"profile\":\"generals-zh\",\"appId\":0,\"emulated\":false,\"blockers\":[]},"
 		"{\"id\":\"steam:9\",\"title\":\"Shooter\",\"dir\":\"C:\\\\Games\\\\Shooter\",\"exe\":\"\",\"category\":\"blocked\",\"profile\":\"\",\"appId\":9,\"emulated\":false,\"blockers\":[\"EasyAntiCheat\"]}]}";
+	if ( c == "host" ) { std::string mode; { std::lock_guard<std::mutex> g( g_mu ); mode = g_hostMode; }
+		if ( mode == "fail" ) return "{\"ok\":false,\"error\":\"Could not start the built-in server: the port is already in use.\"}";
+		if ( mode == "slowfail" ) { std::string idle; { std::lock_guard<std::mutex> g( g_mu ); idle = g_status; std::string st = idle; size_t p = st.find( "\"idle\"" ); if ( p != std::string::npos ) st.replace( p, 6, "\"starting\"" ); g_status = st; } Sleep( 4000 ); { std::lock_guard<std::mutex> g( g_mu ); g_status = idle; } return "{\"ok\":false,\"error\":\"Your router did not answer, and no friends server is set.\"}"; } }
 	if ( c == "host" ) {   // without "servers" the real service hosts on this PC (built-in server) and may add warnings
 		std::lock_guard<std::mutex> g( g_mu ); bool own = r.get( "servers" ) == nullptr; const char *warn = "\"Your internet provider shares one public address between customers (CGNAT), so only friends on your local network or VPN can join.\"";
 		g_status = "{\"ok\":true,\"state\":\"hosting\",\"vip\":\"10.77.0.1\",\"adapter\":\"up\",\"adapterError\":\"\",\"joinState\":\"\",\"peers\":0,\"drops\":{},\"relayMode\":\"udp\",\"peerList\":[],\"pending\":[],\"game\":null" + ( own ? std::string( ",\"builtin\":true,\"warnings\":[" ) + warn + "]" : std::string() ) + "}";

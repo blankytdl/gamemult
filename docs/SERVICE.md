@@ -43,3 +43,9 @@ The service refuses to change a game folder it cannot change as the calling user
 
 ## Not done
 Real Windows runs of the shell (SCM, pipe ACL, DPAPI, impersonation, Wintun), see docs/TESTING.md. The pipe is restricted to the installing user (`--install`, registry `HKLM\SOFTWARE\GameLink\PipeUserSid`) or all interactive users (`--allow-all-users`).
+
+## WIP19 additions
+- `host` / `join` accept `"gbe":{"mode":"bundled"|"custom"|"existing","dir":"C:\\..."}` (absent = bundled). `dir` is required for `custom`; the folder is validated again by the service at that moment (never trusted from the GUI), copied into a private staging folder, installed through the normal transaction and removed again. Errors name the file and the reason.
+- `compat_gbe_check {dir}`: read-only look at a folder: `{"check":{"ok","error","summary","cpu":"unknown","x64":{present,sha256,size,build},"x86":{...},"issues":[...]}}`. Nothing is copied or changed.
+- `compat_backup` / `compat_restore_backup` are refused while a session has that game's folder swapped ("Leave the session first"); they also wait for a Host/Join/Leave in progress. `compat_report` / `compat_verify` are read-only.
+- Compat `Install` now needs only the DLL architectures the game really uses (so an x64-only custom build works for an x64 game); every file that is present must still be the architecture its place promises.

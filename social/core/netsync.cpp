@@ -64,7 +64,7 @@ void NetSync::Hello( const std::string &key ) {
 }
 void NetSync::SendEvents( const std::string &key, const std::vector<NetEvent> &evs ) {
 	if ( !Active() || evs.empty() ) return; const std::string &id = log_->State().netId; size_t i = 0;
-	while ( i < evs.size() ) { std::string b = "{\"op\":\"ev\",\"net\":" + Q( id ) + ",\"events\":["; size_t n = 0, bytes = 0; while ( i < evs.size() && n < batchEvents && bytes < ( 1u << 20 ) ) { std::string line = NetLog::EncodeEvent( evs[i] ); if ( n ) b += ","; b += Q( line ); bytes += line.size(); n++; i++; } b += "]}"; Send( key, b ); }
+	while ( i < evs.size() ) { std::string b = "{\"op\":\"ev\",\"net\":" + Q( id ) + ",\"events\":["; size_t n = 0, bytes = 0; while ( i < evs.size() && n < batchEvents && bytes < ( 256u << 10 ) ) { std::string line = NetLog::EncodeEvent( evs[i] ); if ( n ) b += ","; b += Q( line ); bytes += line.size(); n++; i++; } b += "]}"; Send( key, b ); }
 }
 void NetSync::Push( const NetEvent &e, const std::string &except ) {
 	if ( !Active() ) return; for ( auto &kv : peers_ ) { if ( !kv.second.up || kv.first == except ) continue; if ( log_->RoleOf( kv.first ) == Role::None ) continue; if ( kv.second.fr.empty() ) SendEvents( kv.first, log_->Missing( {} ) ); else SendEvents( kv.first, { e } ); }   // a peer that told us it holds nothing (a joiner who was just approved) gets the whole log now, not at its next retry
@@ -138,6 +138,12 @@ bool NetSync::SendMessage( const std::string &room, const std::string &text, std
 	if ( !log_->Publish( self_, sign_, "msg", BodyMsg( room, text ), Now(), e, err ) ) return false; msgId = e.id; dirty_ = true; lastSync_ = Now(); Push( e, "" ); Touch(); return true;
 }
 bool NetSync::Rename( const std::string &name, std::string &err ) { std::string n = Clean( name, 64 ); if ( n.empty() ) { err = "A name is needed."; return false; } myName_ = n; return Publish( "member.name", BodyMemberName( n ), err ); }
+bool NetSync::SetRoomPicture( const std::string &room, const std::string &b, std::string &err ) {
+	if ( !Active() ) { err = "This PC is not in a network yet."; return false; } if ( b.empty() ) return Publish( "room.picture", BodyRoomPicture( room, "", "" ), err );
+	if ( b.size() > kMaxPictureBytes ) { err = "The picture is too large (at most 48 KB after scaling)."; return false; }
+	std::string mime; if ( b.size() > 8 && b.compare( 0, 8, "\x89PNG\r\n\x1a\n" ) == 0 ) mime = "image/png"; else if ( b.size() > 3 && (unsigned char)b[0] == 0xFF && (unsigned char)b[1] == 0xD8 && (unsigned char)b[2] == 0xFF ) mime = "image/jpeg"; else { err = "Only PNG and JPEG pictures are supported."; return false; }
+	return Publish( "room.picture", BodyRoomPicture( room, mime, Base64Encode( b ) ), err );
+}
 bool NetSync::MarkRead( const std::string &room, std::string &err ) {
 	if ( !Active() ) { err = "This PC is not in a network yet."; return false; } const NetState &st = log_->State(); auto m = st.messages.find( room ); if ( m == st.messages.end() || m->second.empty() ) return true; const std::string &newest = m->second.back().id;
 	auto r = st.reads.find( room ); if ( r != st.reads.end() ) { auto me = r->second.find( self_ ); if ( me != r->second.end() && me->second == newest ) return true; }

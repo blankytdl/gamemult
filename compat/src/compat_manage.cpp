@@ -1,4 +1,5 @@
 #include <gl/compat_manage.h>
+#include <gl/identity.h>
 #include <gl/json.h>
 #include <algorithm>
 #include <fstream>
@@ -57,6 +58,69 @@ std::string RedactPath( const std::string &p ) {
 		s = s.substr( 0, k ) + "<home>" + s.substr( e ); low = s; for ( auto &c : low ) c = (char)tolower( (unsigned char)c );
 	}
 	return s;
+}
+
+
+// ---- the user's own Goldberg build ------------------------------------------------------------------------------------------------------------------------
+namespace {
+std::string LowerS( std::string s ) { for ( auto &c : s ) c = (char)tolower( (unsigned char)c ); return s; }
+bool HasAny( const std::string &d, std::initializer_list<const char *> n ) { for ( auto x : n ) if ( d.find( x ) != std::string::npos ) return true; return false; }
+// The identity string of a GBE build: the printable run around the first "gbe_fork" / "Goldberg" marker (at most 60 characters), "" if none.
+std::string BuildString( const std::string &d ) {
+	for ( const char *m : { "gbe_fork", "Goldberg" } ) { size_t p = d.find( m ); if ( p == std::string::npos ) continue; size_t a = p, b = p; while ( a > 0 && p - a < 20 && (unsigned char)d[a - 1] >= 32 && (unsigned char)d[a - 1] < 127 ) --a; while ( b < d.size() && b - p < 60 && (unsigned char)d[b] >= 32 && (unsigned char)d[b] < 127 ) ++b; return d.substr( a, b - a ); }
+	return "";
+}
+void Find( const fs::path &dir, int depth, const std::string &name, std::vector<fs::path> &out ) {
+	std::error_code ec; for ( fs::directory_iterator it( dir, ec ), end; !ec && it != end; it.increment( ec ) ) {
+		if ( it->is_symlink( ec ) ) continue;   // a link could point anywhere
+		if ( it->is_regular_file( ec ) && LowerS( it->path().filename().string() ) == name ) out.push_back( it->path() );
+		else if ( depth > 0 && it->is_directory( ec ) ) Find( it->path(), depth - 1, name, out );
+	}
+}
+// Looks for one file; returns false (issue added) when the choice is unusable.
+bool Pick( const fs::path &dir, const char *name, Arch want, const char *archName, GbeFileInfo &out, std::vector<Issue> &issues ) {
+	std::vector<fs::path> found; Find( dir, 3, name, found ); if ( found.empty() ) return true;   // simply absent: fine unless neither architecture is present
+	if ( found.size() > 1 ) { std::string l; for ( auto &f : found ) l += ( l.empty() ? "" : ", " ) + f.generic_string(); issues.push_back( { Severity::Block, "ambiguous", std::string( "More than one " ) + name + " was found (" + l + "). Choose the one folder that holds the build you want." } ); return false; }
+	const fs::path &f = found[0]; Arch a = PeArch( f );
+	if ( a == Arch::Unknown ) { issues.push_back( { Severity::Block, "not-pe", f.generic_string() + " is not a valid Windows DLL." } ); return false; }
+	if ( a != want ) { issues.push_back( { Severity::Block, "wrong-arch", f.generic_string() + " is a " + ( a == Arch::X64 ? "64-bit" : "32-bit" ) + " DLL but its name says " + archName + ". GameLink never puts a DLL of the wrong architecture into a game." } ); return false; }
+	std::string d = ReadAll( f ); if ( d.empty() || d.size() > 64u * 1024 * 1024 ) { issues.push_back( { Severity::Block, "unreadable", f.generic_string() + " could not be read (or is implausibly large)." } ); return false; }
+	if ( !HasAny( d, { "gbe_fork", "GSE Saves", "Goldberg" } ) ) {
+		if ( HasAny( d, { "SmartSteamEmu", "steam_emu.ini", "ALI213" } ) ) issues.push_back( { Severity::Block, "other-emulator", f.generic_string() + " belongs to another Steam emulator family. GameLink only installs Goldberg (GBE) builds." } );
+		else issues.push_back( { Severity::Block, "not-goldberg", f.generic_string() + " does not look like a Goldberg (GBE) build. If it is Valve's original steam_api, GameLink will not install it as an emulator." } );
+		return false;
+	}
+	out.present = true; out.path = f; out.arch = a; out.size = d.size(); out.sha256 = Sha256Hex( d ); out.build = BuildString( d ); return true;
+}
+}
+GbeCheck CheckGbeDir( const fs::path &dir ) {
+	GbeCheck c; std::error_code ec;
+	if ( dir.empty() || !dir.is_absolute() ) { c.error = "Choose the full path of the folder that holds your Goldberg DLLs."; c.issues.push_back( { Severity::Block, "path", c.error } ); return c; }
+	if ( !fs::is_directory( dir, ec ) ) { c.error = "That folder does not exist: " + dir.generic_string(); c.issues.push_back( { Severity::Block, "missing", c.error } ); return c; }
+	if ( fs::is_symlink( dir, ec ) ) { c.error = "That folder is a link; choose the real folder."; c.issues.push_back( { Severity::Block, "link", c.error } ); return c; }
+	bool ok64 = Pick( dir, "steam_api64.dll", Arch::X64, "64-bit", c.x64, c.issues ), ok86 = Pick( dir, "steam_api.dll", Arch::X86, "32-bit", c.x86, c.issues );
+	if ( !ok64 || !ok86 ) { for ( auto &i : c.issues ) if ( i.sev == Severity::Block ) { c.error = i.message; break; } return c; }
+	if ( !c.x64.present && !c.x86.present ) { c.error = "No steam_api64.dll or steam_api.dll was found in that folder (looked up to 3 levels deep). Choose the folder that holds your Goldberg build."; c.issues.push_back( { Severity::Block, "no-dll", c.error } ); return c; }
+	c.ok = true; c.summary = std::string( c.x64.present ? "x64" : "" ) + ( c.x64.present && c.x86.present ? " + " : "" ) + ( c.x86.present ? "x86" : "" );
+	std::string b = c.x64.present && !c.x64.build.empty() ? c.x64.build : c.x86.build; c.summary += b.empty() ? ", build not identified" : ", " + b;
+	if ( c.x64.present && c.x86.present && c.x64.build != c.x86.build && !c.x64.build.empty() && !c.x86.build.empty() ) c.issues.push_back( { Severity::Warn, "mixed-builds", "The 64-bit and 32-bit DLLs report different builds (" + c.x64.build + " / " + c.x86.build + ")." } );
+	c.issues.push_back( { Severity::Warn, "cpu-unknown", "GameLink cannot check whether this build runs on a CPU without AVX2 (your PC needs AVX1 only). If the game crashes at start, try the bundled build; scripts/check-cpu-features.sh can inspect a DLL." } );
+	return c;
+}
+Result StageGbe( const GbeCheck &c, const fs::path &stage ) {
+	Result r; if ( !c.ok ) { r.error = c.error.empty() ? "the selected Goldberg build is not valid" : c.error; return r; }
+	std::error_code ec; fs::remove_all( stage, ec ); fs::create_directories( stage / "x64", ec ); fs::create_directories( stage / "x86", ec ); if ( ec ) { r.error = "cannot create the staging folder: " + ec.message(); return r; }
+	auto put = [&]( const GbeFileInfo &f, Arch want, const char *rel ) {
+		if ( !f.present ) return true; std::string d = ReadAll( f.path ); if ( Sha256Hex( d ) != f.sha256 ) { r.error = f.path.generic_string() + " changed since it was checked; choose the folder again."; return false; }
+		if ( PeArch( f.path ) != want ) { r.error = f.path.generic_string() + " is not the expected architecture."; return false; }
+		if ( !WriteAtomicFile( stage / rel, d ) ) { r.error = "cannot write the staging copy of " + std::string( rel ); return false; } r.actions.push_back( std::string( "staged " ) + rel ); return true;
+	};
+	if ( !put( c.x64, Arch::X64, "x64/steam_api64.dll" ) || !put( c.x86, Arch::X86, "x86/steam_api.dll" ) ) { fs::remove_all( stage, ec ); return r; }
+	r.ok = true; return r;
+}
+std::string GbeCheckToJson( const GbeCheck &c ) {
+	auto f = [&]( const GbeFileInfo &x ) { return std::string( "{\"present\":" ) + ( x.present ? "true" : "false" ) + ",\"sha256\":\"" + x.sha256.substr( 0, 16 ) + "\",\"size\":" + std::to_string( x.size ) + ",\"build\":\"" + JsonEscape( x.build ) + "\"}"; };
+	std::ostringstream o; o << "{\"ok\":" << ( c.ok ? "true" : "false" ) << ",\"error\":\"" << JsonEscape( c.error ) << "\",\"summary\":\"" << JsonEscape( c.summary ) << "\",\"cpu\":\"" << c.cpu << "\",\"x64\":" << f( c.x64 ) << ",\"x86\":" << f( c.x86 ) << ",\"issues\":"; IssuesJson( o, c.issues, false ); o << "}"; return o.str();
 }
 
 CompatReport BuildReport( const std::string &title, const fs::path &gameDir, const fs::path &gbeDir, int64_t nowMs ) {
