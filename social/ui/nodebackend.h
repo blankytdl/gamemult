@@ -26,6 +26,7 @@ Q_DECLARE_METATYPE( gl::social::core::CallEvent )
 namespace gl::social {
 struct NodeBackendOptions {
 	QString dataDir; QString listenIp = "127.0.0.1"; int listenPort = 0; QString name;     // listenIp empty = listen only on the session's virtual-LAN address (statusCall)
+	std::function<bool( const std::string & )> addressReady;   /* tests only: replaces the check "this IPv4 is really assigned to a local interface" (Linux does not list 127.0.0.2 as an address, Windows does for real adapters); empty = the real check */
 	core::ServiceCall serviceCall; QString guiServer; int overlayPollMs = 5000;   // serviceCall: friends/join/status over the service pipe (null = no friends overlay data); guiServer: the GameLink server the friends list is asked from
 	core::StatusCall statusCall; int chatPort = core::kChatPort; int pollMs = 2000;        // statusCall: asks the GameLink service who is in the session; null = no discovery (add friends by hand)
 };
@@ -65,7 +66,7 @@ public:
 	int peerVolume( const QString &id ) const override { return peerVol_.value( id, 100 ); } void setPeerVolume( const QString &id, int pct ) override; void resetPeerVolumes() override;
 	bool setRoomPicture( const QString &roomId, const QString &path ) override; QString createGroup( const QString &title, const QStringList &memberKeys ) override;
 	CacheUsage cacheUsage() const override; void clearCache( bool includePartial ) override;
-	void setOverlayDataWanted( bool wanted ) override { overlayWanted_ = wanted; } QList<OverlayFriend> overlayFriends() const override; SessionSummary sessionSummary() const override; QList<OverlayPeer> sessionPeers() const override; QString overlayJoinBlockReason( const QString &friendKey ) const override; bool overlayJoin( const QString &friendKey ) override;
+	void setOverlayDataWanted( bool wanted ) override { overlayWanted_ = wanted; } QList<OverlayFriend> overlayFriends() const override; QList<OverlayFriend> overlayOfflineFriends() const override; QString overlayInviteBlockReason( const QString &key ) const override; bool overlayInvite( const QString &key ) override; SessionSummary sessionSummary() const override; QList<OverlayPeer> sessionPeers() const override; QString overlayJoinBlockReason( const QString &friendKey ) const override; bool overlayJoin( const QString &friendKey ) override;
 	QList<VoiceDiag> voiceDiagnostics() const override; void declineCall( const QString &roomId ) override;
 	void startShare( ShareRes res, int fps ) override; void stopShare() override;
 	bool shareAvailable() const override; QString shareUnavailableReason() const override; QList<ShareSource> shareSources() const override; bool startShareSource( const QString &id, ShareRes res, int fps ) override;
@@ -79,7 +80,7 @@ public:
 	bool networkAvailable() const override { return ok_; } NetworkInfo networkInfo() const override; QList<NetMsg> networkMessages( const QString &roomId ) const override;
 	bool networkCreate( const QString &name, QString &err ) override; bool networkJoin( const QString &networkId, QString &err ) override; void networkLeave() override;
 	bool networkApprove( const QString &key, const QString &role, QString &err ) override; bool networkReject( const QString &key ) override; bool networkRemove( const QString &key, QString &err ) override;
-	bool networkSetRole( const QString &key, const QString &role, QString &err ) override; bool networkCreateRoom( const QString &name, const QString &desc, QString &roomId, QString &err ) override; bool networkSend( const QString &roomId, const QString &text, QString &err ) override; void networkMarkRead( const QString &roomId ) override;
+	bool networkSetRole( const QString &key, const QString &role, QString &err ) override; bool networkCreateRoom( const QString &name, const QString &desc, QString &roomId, QString &err ) override; bool networkSend( const QString &roomId, const QString &text, QString &err ) override; void networkMarkRead( const QString &roomId ) override; bool networkSetRoomPicture( const QString &roomId, const QByteArray &image, QString &err ) override;
 	void dropConnectionsForTest() { tr_.Stop(); }                                                  // an abrupt network loss: sockets close with no goodbye (tests the privacy stop)
 	std::shared_ptr<media::VoiceEngine> voiceEngineForTest() const { return engine_; }          // tests drive synthetic audio through it (no microphone needed)
 signals:

@@ -17,6 +17,7 @@ public:
 signals:
 	void saved( const Shortcut &s );
 protected:
+	bool event( QEvent * ) override; bool focusNextPrevChild( bool ) override;   // while capturing: Tab and Shift+Tab are keys to record, not focus movement; dialog shortcuts must not steal chords
 	void keyPressEvent( QKeyEvent * ) override; void keyReleaseEvent( QKeyEvent * ) override; void focusOutEvent( QFocusEvent * ) override;
 private:
 	void show_( const Shortcut &s ); void evaluate(); void stop( bool revert );

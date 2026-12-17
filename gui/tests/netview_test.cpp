@@ -1,0 +1,29 @@
+// What the External VLAN page makes of the chat's snapshot of the shared network (gui/netview.h): no chat, stale chat, not in a network, waiting for approval, an active network.
+#include "../netview.h"
+#include <cstdio>
+using namespace glnet;
+static int g_fail = 0, g_checks = 0;
+#define CHECK( c, ... ) do { g_checks++; if ( !( c ) ) { g_fail++; printf( "  FAIL line %d: %s  ", __LINE__, #c ); printf( "" __VA_ARGS__ ); printf( "\n" ); } } while ( 0 )
+static bool Has( const std::string &s, const char *x ) { return s.find( x ) != std::string::npos; }
+static const int64_t NOW = 1800000000000;
+static std::string Snap( const std::string &body, int64_t t = NOW - 1000 ) { return "{\"v\":1,\"t\":" + std::to_string( t ) + "," + body + "}"; }
+static std::string K( char c ) { return std::string( 64, c ); }
+static std::string Active( int onlineOthers = 2 ) {
+	std::string m = "{\"name\":\"Alice\",\"role\":\"owner\",\"online\":true,\"me\":true,\"coordinator\":true,\"addr\":\"\",\"key\":\"" + K( 'a' ) + "\"},{\"name\":\"Bob\",\"role\":\"member\",\"online\":" + ( onlineOthers >= 1 ? "true" : "false" ) + ",\"me\":false,\"coordinator\":false,\"addr\":\"10.77.0.3:47630\",\"key\":\"" + K( 'b' ) + "\"},{\"name\":\"Cleo\",\"role\":\"admin\",\"online\":" + ( onlineOthers >= 2 ? "true" : "false" ) + ",\"me\":false,\"coordinator\":false,\"addr\":\"10.77.0.4:47630\",\"key\":\"" + K( 'c' ) + "\"}";
+	return Snap( "\"active\":true,\"waiting\":false,\"netId\":\"" + K( '9' ) + "\",\"name\":\"movie club\",\"myRole\":\"owner\",\"coordinator\":\"" + K( 'a' ) + "\",\"lastSync\":" + std::to_string( NOW - 12000 ) + ",\"events\":42,\"pending\":0,\"equivocators\":0,\"members\":[" + m + "],\"rooms\":[{\"id\":\"r1\",\"name\":\"general\",\"unread\":3},{\"id\":\"r2\",\"name\":\"side\",\"unread\":0}],\"requests\":[],\"endpoints\":[\"10.77.0.3:47630\",\"10.77.0.4:47630\"]" );
+}
+int main() {
+	printf( "no snapshot\n" ); { auto m = BuildNetView( "", NOW, false ); CHECK( m.state == NetViewModel::NoChat && Has( m.header, "not running" ) && m.members.empty() && m.canOpen ); auto r = BuildNetView( "", NOW, true ); CHECK( Has( r.header, "starting" ), "while the chat is starting" ); }
+	printf( "garbage and other versions\n" ); for ( const char *bad : { "{not json", "[]", "{\"v\":2,\"t\":1}", "{\"t\":1}", "null", "\"x\"" } ) { auto m = BuildNetView( bad, NOW, false ); CHECK( m.state == NetViewModel::NoChat && m.members.empty(), "%s", bad ); }
+	printf( "not in a network / waiting\n" ); { auto m = BuildNetView( Snap( "\"active\":false,\"waiting\":false" ), NOW, true ); CHECK( m.state == NetViewModel::NotInNetwork && Has( m.header, "not in a shared network" ) && Has( m.diag, "Network window" ) );
+		auto w = BuildNetView( Snap( "\"active\":false,\"waiting\":true,\"netId\":\"" + K( '9' ) + "\"" ), NOW, true ); CHECK( w.state == NetViewModel::Waiting && Has( w.header, "approve" ) && Has( w.header, "999999...9999" ) ); }
+	printf( "an active network\n" ); { auto m = BuildNetView( Active(), NOW, true ); CHECK( m.state == NetViewModel::Active ); CHECK( Has( m.header, "movie club" ) && Has( m.header, "You are Owner" ) && Has( m.header, "3 of 3 members online" ) && Has( m.header, "Coordinator: Alice" ) && Has( m.header, "12 s ago" ), "%s", m.header.c_str() );
+		CHECK( m.members.size() == 3 && m.members[0][0] == "Alice (you)" && m.members[0][1] == "Owner - coordinator" && m.members[1][0] == "Bob" && m.members[1][2] == "Online" && m.members[1][3] == "10.77.0.3:47630" && m.members[2][1] == "Admin" ); CHECK( m.members[1][4] == K( 'b' ).substr( 0, 6 ) + "..." + K( 'b' ).substr( 60 ), "short id: %s", m.members[1][4].c_str() );
+		CHECK( m.rooms.size() == 2 && m.rooms[0][0] == "general" && m.rooms[0][1] == "3 new" && m.rooms[1][1].empty() ); CHECK( Has( m.diag, "Events held: 42" ) && Has( m.diag, "10.77.0.3:47630, 10.77.0.4:47630" ) && Has( m.diag, "all data is on every PC" ) && !Has( m.diag, "No other member" ) ); }
+	printf( "others offline, requests, warnings\n" ); { auto m = BuildNetView( Active( 0 ), NOW, true ); CHECK( Has( m.header, "1 of 3 members online" ) && m.members[1][2] == "Offline" && Has( m.diag, "No other member is reachable" ), "%s", m.diag.c_str() );
+		std::string j = Active(); j = j.substr( 0, j.size() - 1 ); size_t p = j.find( "\"requests\":[]" ); j.replace( p, 13, "\"requests\":[{\"name\":\"dave\",\"key\":\"" + K( 'd' ) + "\"}]" ); p = j.find( "\"equivocators\":0" ); j.replace( p, 16, "\"equivocators\":2" ); j += "}"; p = j.find( "\"pending\":0" ); j.replace( p, 11, "\"pending\":5" );
+		auto r = BuildNetView( j, NOW, true ); CHECK( r.requests.size() == 1 && r.requests[0][0] == "dave" && Has( r.diag, "1 join request" ) && Has( r.diag, "WARNING: 2 member" ) && Has( r.diag, "5 waiting for earlier" ), "%s", r.diag.c_str() ); }
+	printf( "a snapshot nobody keeps fresh\n" ); { auto m = BuildNetView( Active(), NOW + 60000, false ); CHECK( m.state == NetViewModel::Stale && Has( m.header, "not running" ) && Has( m.diag, "out of date" ) && m.members.size() == 3 && m.members[1][2] == "?", "stale: members kept, status unknown" ); auto hung = BuildNetView( Active(), NOW + 60000, true ); CHECK( hung.state == NetViewModel::Stale && Has( hung.header, "not responding" ) && !Has( hung.header, "not running" ), "a chat that is alive but silent is not shown as live, and not called stopped: %s", hung.header.c_str() ); }
+	printf( "hostile content stays text\n" ); { std::string j = Snap( "\"active\":true,\"name\":\"<b>%s%n</b>\\u0000\",\"myRole\":\"owner\",\"members\":[{\"name\":\"" + std::string( 5000, 'x' ) + "\",\"role\":\"zzz\",\"online\":\"yes\"}],\"rooms\":[7,null,{\"name\":5}],\"requests\":\"no\"" ); auto m = BuildNetView( j, NOW, true ); CHECK( m.state == NetViewModel::Active && m.members.size() == 1 && m.members[0][2] == "Offline", "wrong types are ignored, nothing is executed" ); }
+	printf( "\nnetview test: %d checks, %d failed\n", g_checks, g_fail ); return g_fail ? 1 : 0;
+}

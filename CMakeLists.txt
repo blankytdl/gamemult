@@ -50,6 +50,10 @@ if(WIN32)
   if(MINGW)
     target_link_options(gl_fake_chat PRIVATE -municode -mwindows)
   endif()
+  add_executable(gl_fake_game WIN32 gui/tests/fake_game.cpp)   # stand-in for a game: logs its start, stays alive GL_FAKE_GAME_MS
+  if(MINGW)
+    target_link_options(gl_fake_game PRIVATE -municode -mwindows)
+  endif()
   add_executable(gl_fake_service WIN32 gui/tests/fake_service.cpp transport/src/json.cpp)
   target_include_directories(gl_fake_service PRIVATE ${CMAKE_SOURCE_DIR}/transport/include)
   if(MINGW)
@@ -117,12 +121,12 @@ add_test(NAME builtin_host COMMAND builtin_host_test WORKING_DIRECTORY ${CMAKE_S
 
 # Chat / file-transfer core (Qt-free; the Qt window is social/ui, built separately): verified resumable cache, torrent-style transfer,
 # frames, signed envelopes, chat history.
-add_executable(social_core_test social/core/tests/core_test.cpp social/core/service_link.cpp social/core/manifest.cpp social/core/blobstore.cpp social/core/transfer.cpp social/core/proto.cpp social/core/chatstore.cpp social/core/media/mediacrypto.cpp ${T}/json.cpp ${T}/identity.cpp)
+add_executable(social_core_test social/core/tests/core_test.cpp social/core/service_link.cpp social/core/manifest.cpp social/core/blobstore.cpp social/core/transfer.cpp social/core/proto.cpp social/core/chatstore.cpp ${T}/json.cpp ${T}/identity.cpp)
 gl_link(social_core_test)
 add_test(NAME social_core COMMAND social_core_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # The peer-to-peer Node (handshake, rooms, messages, files) on an in-memory network, and over real loopback TCP.
-set(GL_SOCIAL_NODE_SRC social/core/service_link.cpp social/core/node.cpp social/core/node_msg.cpp social/core/node_files.cpp social/core/node_call.cpp social/core/node_watch.cpp social/core/node_net.cpp social/core/node_cache.cpp social/core/node_roompic.cpp social/core/netsync.cpp social/core/netlog.cpp social/core/netlog_crypto.cpp social/core/transfer_queue.cpp social/core/manifest.cpp social/core/blobstore.cpp social/core/transfer.cpp social/core/proto.cpp social/core/chatstore.cpp social/core/media/mediacrypto.cpp ${T}/json.cpp ${T}/identity.cpp)
+set(GL_SOCIAL_NODE_SRC social/core/service_link.cpp social/core/node.cpp social/core/node_msg.cpp social/core/node_files.cpp social/core/node_net.cpp social/core/netsync.cpp social/core/netlog.cpp social/core/netlog_crypto.cpp social/core/transfer_queue.cpp social/core/manifest.cpp social/core/blobstore.cpp social/core/transfer.cpp social/core/proto.cpp social/core/chatstore.cpp ${T}/json.cpp ${T}/identity.cpp)
 add_executable(social_net_test social/core/tests/net_test.cpp ${GL_SOCIAL_NODE_SRC})
 gl_link(social_net_test)
 add_test(NAME social_net COMMAND social_net_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -147,6 +151,10 @@ endif()
 add_executable(extvlan_invite_test transport/tests/extvlan_invite_test.cpp ${T}/extvlan.cpp ${T}/extvlan_invite.cpp ${T}/invite.cpp ${T}/identity.cpp ${T}/json.cpp)
 gl_link(extvlan_invite_test)
 add_test(NAME extvlan_invite COMMAND extvlan_invite_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# what the Windows GUI page makes of the chat's snapshot of the shared network (header-only model, no Win32)
+add_executable(netview_test gui/tests/netview_test.cpp ${T}/json.cpp)
+gl_link(netview_test)
+add_test(NAME netview COMMAND netview_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # join a server by address: fingerprint + trust on first use (a real loopback HTTP server stands in for the GameLink server)
 add_executable(serverid_test transport/tests/serverid_test.cpp ${T}/serverid.cpp ${T}/http.cpp ${T}/json.cpp ${T}/identity.cpp)
 gl_link(serverid_test)

@@ -71,3 +71,6 @@ The patch conflicted with the watch-together tree in `social/ui/CMakeLists.txt`,
 
 ## Shared network, wired into the app (members, rooms, chat, sync, coordinator)
 See `docs/SHARED-NETWORK.md`: `netsync.*` (sync + deterministic coordinator election), `node_net.cpp` (Node API and link hooks), `networkdialog.*` ("Network" button in the chat window's status bar), tests `netsync_test`, `node_net_test`, `networkui_test`.
+
+## WIP19: in-session launch, Goldberg choice, main-menu fix, chat focus, friends overlay, shortcuts
+See `docs/UI.md` (WIP19), `docs/STEAMWORKS-COMPAT.md` (choosing the build) and `docs/SERVICE.md`. Tests: `service_host_test` (254 checks), `compat_test` 151, `compat_manage_test` 49, native-window scenarios under Wine (220+), `overlay_test` 118.

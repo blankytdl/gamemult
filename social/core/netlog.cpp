@@ -6,9 +6,9 @@
 #include <gl/json.h>
 #include <sstream>
 namespace gl::social::core {
-static constexpr size_t kMaxBody = 16384, kMaxParents = 32, kMaxPending = 4096, kMaxName = 64, kMaxDesc = 512, kMaxText = 8192;
+static constexpr size_t kMaxBody = 16384, kMaxParents = 32, kMaxPending = 4096, kMaxName = 64, kMaxDesc = 512, kMaxText = 8192, kMaxPictureBody = 72000;   // a picture event may be large; everything else stays small
 static bool IsHex( const std::string &s, size_t n ) { if ( s.size() != n ) return false; for ( char c : s ) if ( !( ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'f' ) ) ) return false; return true; }
-static bool KnownType( const std::string &t ) { static const char *k[] = { "genesis", "member.add", "member.remove", "member.name", "role.set", "room.create", "room.update", "msg", "read.set" }; for ( auto *x : k ) if ( t == x ) return true; return false; }
+static bool KnownType( const std::string &t ) { static const char *k[] = { "genesis", "member.add", "member.remove", "member.name", "role.set", "room.create", "room.update", "msg", "read.set", "room.picture" }; for ( auto *x : k ) if ( t == x ) return true; return false; }
 const char *RoleName( Role r ) { switch ( r ) { case Role::Guest: return "guest"; case Role::Member: return "member"; case Role::Admin: return "admin"; case Role::Owner: return "owner"; default: return "none"; } }
 bool ParseRole( const std::string &s, Role &o ) { if ( s == "guest" ) o = Role::Guest; else if ( s == "member" ) o = Role::Member; else if ( s == "admin" ) o = Role::Admin; else if ( s == "owner" ) o = Role::Owner; else return false; return true; }
 static std::string Q( const std::string &s ) { return "\"" + JsonEscape( s ) + "\""; }
@@ -20,6 +20,15 @@ std::string BodyRoleSet( const std::string &k, Role r ) { return "{\"key\":" + Q
 std::string BodyRoomCreate( const std::string &n, const std::string &d, bool g ) { return "{\"name\":" + Q( n ) + ",\"desc\":" + Q( d ) + ",\"guests\":" + ( g ? "true" : "false" ) + "}"; }
 std::string BodyRoomUpdate( const std::string &r, const std::string *n, const std::string *d, const bool *g ) { std::string s = "{\"room\":" + Q( r ); if ( n ) s += ",\"name\":" + Q( *n ); if ( d ) s += ",\"desc\":" + Q( *d ); if ( g ) s += std::string( ",\"guests\":" ) + ( *g ? "true" : "false" ); return s + "}"; }
 std::string BodyReadSet( const std::string &r, const std::string &m ) { return "{\"room\":" + Q( r ) + ",\"msg\":" + Q( m ) + "}"; }
+std::string BodyRoomPicture( const std::string &r, const std::string &m, const std::string &d ) { return "{\"room\":" + Q( r ) + ",\"mime\":" + Q( m ) + ",\"data\":" + Q( d ) + "}"; }
+std::string Base64Encode( const std::string &in ) { static const char *t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; std::string o; o.reserve( ( in.size() + 2 ) / 3 * 4 ); size_t i = 0; for ( ; i + 2 < in.size(); i += 3 ) { unsigned v = ( (unsigned char)in[i] << 16 ) | ( (unsigned char)in[i + 1] << 8 ) | (unsigned char)in[i + 2]; o += t[v >> 18]; o += t[( v >> 12 ) & 63]; o += t[( v >> 6 ) & 63]; o += t[v & 63]; }
+	if ( i + 1 == in.size() ) { unsigned v = (unsigned char)in[i] << 16; o += t[v >> 18]; o += t[( v >> 12 ) & 63]; o += "=="; } else if ( i + 2 == in.size() ) { unsigned v = ( (unsigned char)in[i] << 16 ) | ( (unsigned char)in[i + 1] << 8 ); o += t[v >> 18]; o += t[( v >> 12 ) & 63]; o += t[( v >> 6 ) & 63]; o += '='; } return o; }
+bool Base64Decode( const std::string &s, std::string &out ) {
+	out.clear(); if ( s.size() % 4 != 0 ) return false; auto val = []( char c ) -> int { if ( c >= 'A' && c <= 'Z' ) return c - 'A'; if ( c >= 'a' && c <= 'z' ) return c - 'a' + 26; if ( c >= '0' && c <= '9' ) return c - '0' + 52; if ( c == '+' ) return 62; if ( c == '/' ) return 63; return -1; };
+	for ( size_t i = 0; i < s.size(); i += 4 ) { int a = val( s[i] ), b = val( s[i + 1] ), c = s[i + 2] == '=' ? -2 : val( s[i + 2] ), d = s[i + 3] == '=' ? -2 : val( s[i + 3] ); bool last = i + 4 == s.size(); if ( a < 0 || b < 0 || c == -1 || d == -1 ) return false; if ( ( c == -2 || d == -2 ) && !last ) return false; if ( c == -2 && d != -2 ) return false;
+		unsigned v = ( a << 18 ) | ( b << 12 ) | ( ( c < 0 ? 0 : c ) << 6 ) | ( d < 0 ? 0 : d ); out += (char)( v >> 16 ); if ( c != -2 ) out += (char)( ( v >> 8 ) & 255 ); if ( d != -2 ) out += (char)( v & 255 ); }
+	return true;
+}
 std::string BodyMsg( const std::string &r, const std::string &t ) { return "{\"room\":" + Q( r ) + ",\"text\":" + Q( t ) + "}"; }
 
 std::string NetLog::SigningString( const NetEvent &e ) const {
@@ -27,7 +36,7 @@ std::string NetLog::SigningString( const NetEvent &e ) const {
 	return "GLNET1\n" + e.net + "\n" + e.author + "\n" + std::to_string( e.seq ) + "\n" + std::to_string( e.lc ) + "\n" + p + "\n" + e.type + "\n" + std::to_string( e.ts ) + "\n" + e.body;   // every field is fixed-format or last, so no two events share a signing string
 }
 bool NetLog::Shape( const NetEvent &e, bool gen ) const {
-	if ( !IsHex( e.id, 64 ) || !IsHex( e.author, 64 ) || !IsHex( e.sig, 128 ) || !KnownType( e.type ) || e.body.size() > kMaxBody || e.ts < 0 || e.seq < 1 || e.lc < 1 || e.parents.size() > kMaxParents ) return false;
+	if ( !IsHex( e.id, 64 ) || !IsHex( e.author, 64 ) || !IsHex( e.sig, 128 ) || !KnownType( e.type ) || e.body.size() > ( e.type == "room.picture" ? kMaxPictureBody : kMaxBody ) || e.ts < 0 || e.seq < 1 || e.lc < 1 || e.parents.size() > kMaxParents ) return false;
 	if ( gen ) return e.net.empty() && e.parents.empty() && e.seq == 1 && e.lc == 1;
 	if ( !IsHex( e.net, 64 ) || e.parents.empty() || e.lc < 2 ) return false;
 	for ( size_t i = 0; i < e.parents.size(); i++ ) { if ( !IsHex( e.parents[i], 64 ) ) return false; if ( i && !( e.parents[i - 1] < e.parents[i] ) ) return false; }   // sorted and unique: one canonical form
@@ -121,6 +130,13 @@ std::string NetLog::Apply( const NetEvent &e, NetState &st, std::map<std::string
 		auto it = st.rooms.find( j.str( "room" ) ); if ( it == st.rooms.end() ) return "no such room"; std::string t = j.str( "text" ); if ( t.empty() || t.size() > kMaxText ) return "bad message";
 		if ( ar < Role::Member && !( ar == Role::Guest && it->second.guestsMayPost ) ) return "not allowed to post here";
 		ChatMsg m; m.id = e.id; m.room = it->first; m.author = e.author; m.text = t; m.ts = e.ts; st.messages[m.room].push_back( m ); return "";
+	}
+	if ( e.type == "room.picture" ) {   // a small PNG or JPEG for the room, carried in the log so every PC holds it (offline, after a restart, without its setter online). Same permission as room.update.
+		auto it = st.rooms.find( j.str( "room" ) ); if ( it == st.rooms.end() ) return "no such room"; if ( it->second.creator != e.author && ar < Role::Admin ) return "only the room's creator or an administrator can change its picture";
+		std::string data = j.str( "data" ), mime = j.str( "mime" ); if ( data.empty() ) { it->second.pictureMime.clear(); it->second.pictureData.clear(); return ""; }   // removal
+		if ( mime != "image/png" && mime != "image/jpeg" ) return "unsupported picture type"; std::string raw; if ( !Base64Decode( data, raw ) || raw.empty() || raw.size() > kMaxPictureBytes ) return "bad picture data";
+		bool png = raw.size() > 8 && raw.compare( 0, 8, "\x89PNG\r\n\x1a\n" ) == 0, jpg = raw.size() > 3 && (unsigned char)raw[0] == 0xFF && (unsigned char)raw[1] == 0xD8 && (unsigned char)raw[2] == 0xFF; if ( ( mime == "image/png" && !png ) || ( mime == "image/jpeg" && !jpg ) ) return "the picture is not what its type says";
+		it->second.pictureMime = mime; it->second.pictureData = data; return "";
 	}
 	if ( e.type == "read.set" ) {   // "I have read this room up to this message": one marker per member and room, the later one in the total order wins
 		auto it = st.rooms.find( j.str( "room" ) ); if ( it == st.rooms.end() ) return "no such room"; std::string m = j.str( "msg" ); if ( !IsHex( m, 64 ) ) return "bad message id"; st.reads[it->first][e.author] = m; return "";

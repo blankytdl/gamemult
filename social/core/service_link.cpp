@@ -28,7 +28,7 @@ bool ParseFriends( const std::string &json, std::vector<FriendInfo> &out ) {
 }
 bool ParseSessionDetail( const std::string &json, SessionDetail &out ) {
 	out = SessionDetail(); Json j; if ( json.empty() || json.size() > ( 4u << 20 ) || !ParseJson( json, j ) || j.type != Json::Obj ) return false; auto *ok = j.get( "ok" ); if ( !ok || ok->type != Json::Bool || !ok->b ) return false;
-	out.state = Clip( j.str( "state" ), 16 ); std::string vip = j.str( "vip" ); if ( Ipv4( vip ) && ( out.state == "hosting" || out.state == "joined" || out.state == "joining" || out.state == "lan" ) ) out.vip = vip; out.game = Clip( j.str( "game" ), 80 );
+	out.state = Clip( j.str( "state" ), 16 ); std::string vip = j.str( "vip" ); if ( Ipv4( vip ) && ( out.state == "hosting" || out.state == "joined" || out.state == "joining" || out.state == "lan" ) ) out.vip = vip; out.game = Clip( j.str( "game" ), 80 ); { std::string inv = j.str( "invite" ); bool good = out.state == "hosting" && inv.size() > 4 && inv.size() <= 600 && inv.compare( 0, 4, "GL1-" ) == 0; for ( unsigned char c : inv ) if ( c < 33 || c > 126 ) good = false; if ( good ) out.invite = inv; }
 	if ( auto *a = j.get( "peerList" ) ) if ( a->type == Json::Arr ) for ( auto &p : a->a ) { if ( p.type != Json::Obj || out.peers.size() >= 256 ) continue; SessionPeer s; s.key = p.str( "key" ); if ( !IsHexKey( s.key ) ) s.key.clear(); s.ip = p.str( "ip" ); if ( !Ipv4( s.ip ) ) continue;
 		double ping = p.num( "pingMs", -1 ); s.pingMs = ping >= 0 && ping < 60000 ? int( ping ) : -1; auto *r = p.get( "relayed" ); s.relayed = r && r->type == Json::Bool ? ( r->b ? 1 : 0 ) : -1; out.peers.push_back( s ); }
 	out.members = out.vip.empty() ? 0 : int( out.peers.size() ) + 1; out.ok = true; return true;   // +1: this PC

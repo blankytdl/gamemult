@@ -52,7 +52,8 @@ public:
 	bool RemoveMember( const std::string &key, std::string &err ); bool SetRole( const std::string &key, Role r, std::string &err );   // SetRole(x, Owner) = transfer ownership
 	bool CreateRoom( const std::string &name, const std::string &desc, bool guestsMayPost, std::string &roomId, std::string &err );
 	bool SendMessage( const std::string &room, const std::string &text, std::string &msgId, std::string &err );
-	bool Rename( const std::string &name, std::string &err ); bool MarkRead( const std::string &room, std::string &err );   // "I have read this room up to its newest message" (replicated, so every PC can show it); a no-op when nothing is new
+	bool Rename( const std::string &name, std::string &err ); bool SetRoomPicture( const std::string &room, const std::string &imageBytes, std::string &err );   // PNG or JPEG, at most 48 KiB; empty bytes remove it. Creator of the room or an administrator.
+	bool MarkRead( const std::string &room, std::string &err );   // "I have read this room up to its newest message" (replicated, so every PC can show it); a no-op when nothing is new
 	// ---- views
 	NetView View() const; const NetLog *Log() const { return log_.get(); } std::string Coordinator() const { return coord_; } std::string Digest() const { return log_ ? log_->Digest() : ""; }
 	std::vector<std::string> ConnectedMembers() const;

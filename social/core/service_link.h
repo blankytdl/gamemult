@@ -11,7 +11,7 @@ bool ParseStatus( const std::string &json, SessionInfo &out );     // tolerant o
 // ping and direct/relay come ONLY from the session's own peer list. Neither is guessed from the other.
 struct FriendInfo { std::string key, name, status, game, invite; bool online = false; };           // status: online | ingame | away | "" (unknown)
 struct SessionPeer { std::string key, ip; int pingMs = -1; int relayed = -1; };                       // pingMs -1 = not measured; relayed -1 = unknown, 0 direct, 1 relay
-struct SessionDetail { bool ok = false; std::string state, vip, game; int members = 0; std::vector<SessionPeer> peers; };
+struct SessionDetail { bool ok = false; std::string state, vip, game, invite;   /* invite: only while hosting; what a friend needs to join (never the password) */ int members = 0; std::vector<SessionPeer> peers; };
 bool ParseFriends( const std::string &json, std::vector<FriendInfo> &out );                         // {"ok":true,"data":{"friends":[...]}}; at most 512, fields length-limited
 bool ParseSessionDetail( const std::string &json, SessionDetail &out );                              // the `status` answer, including peerList
 using ServiceCall = std::function<std::string( const std::string &requestJson )>;                    // one request line in, one answer line out ("" = service not reachable)

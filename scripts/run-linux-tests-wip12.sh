@@ -24,6 +24,7 @@ run overlaydata_test $T/overlaydata_test.cpp $C/service_link.cpp transport/src/j
 run call_test $T/call_test.cpp $NODE $MEDIA $LIB
 run node_watch_test $T/node_watch_test.cpp $NODE $MEDIA $LIB
 W=$C/watch
+run netview_test gui/tests/netview_test.cpp $LIB
 run serverid_test transport/tests/serverid_test.cpp transport/src/serverid.cpp transport/src/http.cpp $LIB
 run netsync_test $T/netsync_test.cpp $C/netsync.cpp $C/netlog.cpp $C/netlog_crypto.cpp $LIB
 run watch_test $W/tests/watch_test.cpp $W/watch_util.cpp $W/watch_proto.cpp $W/watch_server.cpp $W/watch_client.cpp $LIB

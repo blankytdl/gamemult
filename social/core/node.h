@@ -106,6 +106,7 @@ public:
 	void NetLeave();                                                             // forget the network on this PC (the others keep their copies)
 	NetView NetInfo(); std::vector<ChatMsg> NetMessages( const std::string &room );
 	bool NetApprove( const std::string &key, Role role, std::string &err ); bool NetReject( const std::string &key ); bool NetRemove( const std::string &key, std::string &err ); bool NetSetRole( const std::string &key, Role role, std::string &err );
+	bool NetSetRoomPicture( const std::string &room, const std::string &imageBytes, std::string &err );
 	bool NetMarkRead( const std::string &room, std::string &err );
 	bool NetCreateRoom( const std::string &name, const std::string &desc, bool guestsMayPost, std::string &roomId, std::string &err ); bool NetSend( const std::string &room, const std::string &text, std::string &msgId, std::string &err );
 	// ---- voice calls (signalling only). Joining sends signed envelopes to the room's members; keys are agreed per pair with ephemeral X25519.

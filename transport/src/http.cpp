@@ -69,7 +69,7 @@ HttpResponse HttpRequest( const std::string &method, const std::string &host, in
 	if ( head.size() < 12 || head.compare( 0, 5, "HTTP/" ) ) { r.error = "bad status line"; return r; }
 	r.status = atoi( head.c_str() + head.find( ' ' ) + 1 );
 	std::string lh = head; for ( auto &c : lh ) c = (char)tolower( (unsigned char)c );
-	{ size_t d = lh.find( "\r\ndate:" ); if ( d != std::string::npos ) { size_t st = d + 7, en = head.find( "\r\n", st ); std::string v = head.substr( st, en == std::string::npos ? std::string::npos : en - st ); size_t a = v.find_first_not_of( " \t" ); r.date = a == std::string::npos ? "" : v.substr( a ); } }
+	{ size_t d = lh.find( "\r\ndate:" ); if ( d != std::string::npos ) { size_t st = d + 7, en = head.find( "\r\n", st ); std::string v = head.substr( st, en == std::string::npos ? std::string::npos : en - st ); size_t a = v.find_first_not_of( ' \t' ); r.date = a == std::string::npos ? "" : v.substr( a ); } }
 	if ( lh.find( "transfer-encoding: chunked" ) != std::string::npos ) {
 		std::string out; size_t p = 0;
 		while ( p < b.size() ) { size_t e = b.find( "\r\n", p ); if ( e == std::string::npos ) break; size_t n = strtoul( b.substr( p, e - p ).c_str(), nullptr, 16 ); p = e + 2; if ( n == 0 || p + n > b.size() ) break; out.append( b, p, n ); p += n + 2; }

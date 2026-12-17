@@ -24,5 +24,9 @@ enum {
 // External VLAN page (tab 7): use ZeroTier / Packet Raft / Hotshare / Radmin VPN / Hamachi / any IPv4 adapter as the network path
 enum {
   L_VADAPT = 400, B_VREFRESH, K_VOTHER, E_VIP, E_VPORT, B_VTEST, B_VCONNECT, B_VHOST, E_VINVITE, E_VPW, K_VAUTO,
-  S_VVERDICT, L_VDIAG, L_VNETS, B_VNETUSE, B_VNETSAVE, B_VNETREMOVE, L_VPEERS, S_VHINT
+  S_VVERDICT, L_VDIAG, L_VNETS, B_VNETUSE, B_VNETSAVE, B_VNETREMOVE, L_VPEERS, S_VHINT,
+  // the shared network view of this page (read-only; managing it happens in the chat's Network window)
+  B_VVCONN, B_VVNET, S_NHEAD, L_NMEMBERS, L_NROOMS, L_NREQS, S_NDIAG, B_NOPEN,
+  // per-game Goldberg choice (before Host/Join) and the game controls of the session view
+  C_GBE, B_GBEDIR, S_GBE, S_AGAME, B_LAUNCH, B_CHANGEEXE2
 };

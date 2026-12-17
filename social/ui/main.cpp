@@ -16,6 +16,7 @@
 #include <QWindow>
 #ifdef _WIN32
 #include <windows.h>
+#include <QWinEventNotifier>
 #endif
 using namespace gl::social;
 #ifdef _WIN32
@@ -31,6 +32,10 @@ static bool EmbedInto( QWidget &w, quintptr h ) {
 	RECT rc; GetClientRect( (HWND)h, &rc ); w.setGeometry( 0, 0, rc.right - rc.left, rc.bottom - rc.top ); w.show(); return true;   // the host keeps the size in step with its tab page
 }
 #endif
+#ifdef _WIN32
+// "open the chat" when one is already running: the running one comes to the front (or its GameLink window shows the Chat tab), instead of a warning
+static bool SignalShowWindow() { HANDLE e = OpenEventW( EVENT_MODIFY_STATE, FALSE, L"Local\\GameLinkChatShowWindow" ); if ( !e ) return false; SetEvent( e ); CloseHandle( e ); return true; }
+#endif
 static void Pump() { for ( int i = 0; i < 6; i++ ) { QApplication::processEvents(); } }
 static bool Shot( QWidget *w, const QString &path ) { Pump(); return w->grab().save( path ); }
 int main( int argc, char **argv ) {
@@ -40,8 +45,15 @@ int main( int argc, char **argv ) {
 	for ( int i = 1; i < argc; i++ ) { QString a = argv[i], v = i + 1 < argc ? argv[i + 1] : ""; if ( a == "--embed" ) { bool ok = false; embed = v.toULongLong( &ok, 16 ); if ( !ok ) embed = 0; i++; } else if ( a == "--screenshots" ) { shots = v; i++; mock = true; } else if ( a == "--data" ) { dataDir = v; i++; } else if ( a == "--listen" ) { listen = v; i++; } else if ( a == "--name" ) { name = v; i++; } else if ( a == "--peer" ) { peers << v; i++; } else if ( a == "--mock" ) mock = true; }
 	if ( dataDir.isEmpty() ) dataDir = QStandardPaths::writableLocation( QStandardPaths::AppDataLocation ) + "/chat";
 	// one chat per data folder: the embedded tab and a standalone window must not both run (they would fight over the listening port and the identity files)
-	std::unique_ptr<QLockFile> lock; if ( !mock ) { QDir().mkpath( dataDir ); lock = std::make_unique<QLockFile>( dataDir + "/chat.lock" ); lock->setStaleLockTime( 15000 ); if ( !lock->tryLock( 200 ) ) { if ( embed ) return 3;   // embedded: the GameLink window explains it (exit code 3 = another chat is already running)
-			QMessageBox::information( nullptr, "GameLink Chat", "GameLink Chat is already running (it may be open inside the GameLink window)." ); return 0; } }
+	std::unique_ptr<QLockFile> lock; if ( !mock ) { QDir().mkpath( dataDir ); lock = std::make_unique<QLockFile>( dataDir + "/chat.lock" ); lock->setStaleLockTime( 15000 ); if ( !lock->tryLock( 200 ) ) {
+#ifdef _WIN32
+		bool shown = SignalShowWindow();   // the running chat raises itself (or asks its GameLink window to show the Chat tab)
+#else
+		bool shown = false;
+#endif
+		if ( embed ) return 3;   // embedded: the GameLink window explains it (exit code 3 = another chat is already running)
+		if ( shown ) return 0;   // nothing to warn about: the chat that was already open is now in front
+		QMessageBox::information( nullptr, "GameLink Chat", "GameLink Chat is already running (it may be open inside the GameLink window)." ); return 0; } }
 	std::unique_ptr<ChatBackend> real; MockBackend *mockPtr = nullptr;
 	if ( mock ) { auto m = std::make_unique<MockBackend>( nullptr, shots.isEmpty() ); mockPtr = m.get(); real = std::move( m ); }
 	else {
@@ -63,6 +75,13 @@ int main( int argc, char **argv ) {
 	if ( embed ) fprintf( stderr, "gamelink-chat: --embed is only supported on Windows; opening as a normal window\n" );
 #endif
 	if ( !embedded ) w.show();
+#ifdef _WIN32
+	if ( shots.isEmpty() && !mock ) {   // a second "open chat" asks this one to come forward
+		if ( HANDLE ev = CreateEventW( nullptr, FALSE, FALSE, L"Local\\GameLinkChatShowWindow" ) ) { auto *nt = new QWinEventNotifier( ev, &app );
+			QObject::connect( nt, &QWinEventNotifier::activated, &app, [&w, embedded] { HWND me = (HWND)w.winId(); HWND root = GetAncestor( me, GA_ROOT );
+				if ( embedded && root && root != me ) PostMessageW( root, RegisterWindowMessageW( L"GameLink.ShowChat" ), 0, 0 );   // inside the GameLink window: that window shows its Chat tab
+				else { w.setWindowState( w.windowState() & ~Qt::WindowMinimized ); w.show(); w.raise(); w.activateWindow(); } } ); } }
+#endif
 	if ( shots.isEmpty() ) { if ( mock ) w.selectRoom( "squad" ); return app.exec(); }
 	QDir().mkpath( shots ); int bad = 0; auto ok = [&]( bool b, const char *n ) { printf( "%s %s\n", b ? "saved" : "FAILED", n ); if ( !b ) bad++; };
 	w.selectRoom( "squad" ); ok( Shot( &w, shots + "/1-chat-group.png" ), "1-chat-group" );

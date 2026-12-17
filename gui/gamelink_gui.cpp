@@ -23,6 +23,7 @@
 #include <ctime>
 #include <gl/json.h>
 #include "ids.h"
+#include "netview.h"
 #include "update_client.h"
 
 using namespace gl;
@@ -50,7 +51,8 @@ struct Req {   // tiny JSON request builder
 };
 
 // ---------------------------------------------------------------- settings (per Windows user)
-struct Settings { std::vector<std::string> servers; std::string name, updateUrl, tcpRelay = "auto", publicHost; bool presence = false, autoPlay = true; std::map<std::string, std::string> exes; /* game id -> program the player chose */ };
+struct GbeChoice { std::string mode = "bundled", dir; };   // per game: bundled | custom (dir = the user's own Goldberg folder) | existing
+struct Settings { std::map<std::string, GbeChoice> gbe; std::vector<std::string> servers; std::string name, updateUrl, tcpRelay = "auto", publicHost; bool presence = false, autoPlay = true; std::map<std::string, std::string> exes; /* game id -> program the player chose */ };
 static Settings g_set;
 static std::wstring ConfigPath() {
 	wchar_t env[MAX_PATH]; if ( GetEnvironmentVariableW( L"GAMELINK_GUI_CONFIG", env, MAX_PATH ) ) return env;
@@ -71,11 +73,13 @@ static void LoadSettings() {
 	g_set.name = j.str( "name" ); g_set.updateUrl = j.str( "updateUrl" ); g_set.presence = IsTrue( j, "presence" );
 	std::string tr = j.str( "tcpRelay", "auto" ); g_set.tcpRelay = ( tr == "always" || tr == "never" ) ? tr : "auto";
 	g_set.publicHost = j.str( "publicHost" ); { auto *v = j.get( "autoPlay" ); g_set.autoPlay = !v || ( v->type == Json::Bool && v->b ); }
+	g_set.gbe.clear(); if ( auto *o = j.get( "gbe" ) ) if ( o->type == Json::Obj ) for ( auto &kv : o->o ) if ( kv.second.type == Json::Obj && g_set.gbe.size() < 500 ) { std::string m = kv.second.str( "mode" ), d = kv.second.str( "dir" ); if ( ( m == "custom" || m == "existing" ) && d.size() < 520 ) g_set.gbe[kv.first] = { m, d }; }
 	g_set.exes.clear(); if ( auto *o = j.get( "exes" ) ) if ( o->type == Json::Obj ) for ( auto &kv : o->o ) if ( kv.second.type == Json::Str && kv.second.s.size() < 520 && g_set.exes.size() < 500 ) g_set.exes[kv.first] = kv.second.s;
 }
 static bool SaveSettings() {
 	std::string ex = "{"; { bool f = true; for ( auto &kv : g_set.exes ) { ex += ( f ? "" : "," ) + std::string( "\"" ) + JsonEscape( kv.first ) + "\":\"" + JsonEscape( kv.second ) + "\""; f = false; } } ex += "}";
-	std::string s = Req( "settings" ).list( "servers", g_set.servers ).str( "name", g_set.name ).str( "updateUrl", g_set.updateUrl ).b( "presence", g_set.presence ).str( "tcpRelay", g_set.tcpRelay ).str( "publicHost", g_set.publicHost ).b( "autoPlay", g_set.autoPlay ).raw( "exes", ex ).done();
+	std::string gb = "{"; { bool f = true; for ( auto &kv : g_set.gbe ) { if ( kv.second.mode == "bundled" ) continue; gb += ( f ? "" : "," ) + std::string( "\"" ) + JsonEscape( kv.first ) + "\":{\"mode\":\"" + JsonEscape( kv.second.mode ) + "\",\"dir\":\"" + JsonEscape( kv.second.dir ) + "\"}"; f = false; } } gb += "}";
+	std::string s = Req( "settings" ).list( "servers", g_set.servers ).str( "name", g_set.name ).str( "updateUrl", g_set.updateUrl ).b( "presence", g_set.presence ).str( "tcpRelay", g_set.tcpRelay ).str( "publicHost", g_set.publicHost ).b( "autoPlay", g_set.autoPlay ).raw( "exes", ex ).raw( "gbe", gb ).done();
 	std::wstring path = ConfigPath(), tmp = path + L".tmp"; HANDLE h = CreateFileW( tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr ); if ( h == INVALID_HANDLE_VALUE ) return false;
 	DWORD w; bool ok = WriteFile( h, s.data(), (DWORD)s.size(), &w, nullptr ) != 0; CloseHandle( h ); return ok && MoveFileExW( tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING ) != 0;
 }
@@ -119,7 +123,8 @@ static void Call( const std::string &req, Cb cb ) {
 // This window runs as the player (not as the SYSTEM service), so the game starts with the player's own rights, folders and Steam login.
 // The game and everything it starts live in one job object: a launcher that starts the real game and exits does not look like "the game closed".
 struct Launched { HANDLE job = nullptr, proc = nullptr; ULONGLONG startMs = 0; };
-static Launched g_game; static bool g_launchPending = false; static std::string g_pendingExe, g_pendingTitle;
+static Launched g_game; static bool g_autoEnd = false, g_launchedOnce = false, g_starting = false; static bool g_launchPending = false;   // g_autoEnd: closing the game ends the session (only when "start the game for me" was on); g_starting: a host/join attempt is still in progress
+static std::string g_pendingExe, g_pendingTitle;
 static void CloseGame() { if ( g_game.job ) CloseHandle( g_game.job ); if ( g_game.proc ) CloseHandle( g_game.proc ); g_game = Launched(); }
 static bool GameActive() {
 	if ( !g_game.proc ) return false;
@@ -137,12 +142,12 @@ static bool LaunchElevated( const std::wstring &we, const std::wstring &dir, std
 }
 static bool LaunchGame( const std::string &exe, std::string &err ) {
 	CloseGame(); std::wstring we = W( exe ); size_t sl = we.find_last_of( L"\\/" ); std::wstring dir = sl == std::wstring::npos ? L"" : we.substr( 0, sl );
-	if ( GetFileAttributesW( we.c_str() ) == INVALID_FILE_ATTRIBUTES ) { err = "The game's program was not found: " + exe; return false; }
+	if ( GetFileAttributesW( we.c_str() ) == INVALID_FILE_ATTRIBUTES ) { err = "The game's program was not found: " + exe + ". Press Change Executable to choose the right file."; return false; }
 	HANDLE job = CreateJobObjectW( nullptr, nullptr ); STARTUPINFOW si{}; si.cb = sizeof( si ); PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + we + L"\""; std::vector<wchar_t> cl( cmd.begin(), cmd.end() ); cl.push_back( 0 );
 	if ( !CreateProcessW( we.c_str(), cl.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi ) ) {
 		DWORD e = GetLastError(); if ( job ) CloseHandle( job );
 		if ( e == 740 ) return LaunchElevated( we, dir, err );
-		err = "Windows could not start the game (error " + std::to_string( e ) + "). Start it yourself; the session stays open."; return false;
+		err = e == 5 ? "Windows refused to start the game (access denied). Check that your account may run it, or that antivirus is not blocking it. The session stays open." : e == 193 ? "That file is not a valid Windows program. Press Change Executable to choose the game's .exe. The session stays open." : ( e == 2 || e == 3 ) ? "Windows could not find the game's program or its folder. Press Change Executable to choose it. The session stays open." : "Windows could not start the game (error " + std::to_string( e ) + "). Start it yourself; the session stays open."; return false;
 	}
 	if ( job && !AssignProcessToJobObject( job, pi.hProcess ) ) { CloseHandle( job ); job = nullptr; }   // not possible inside some other jobs: then only the game's own process is watched
 	ResumeThread( pi.hThread ); CloseHandle( pi.hThread ); g_game.job = job; g_game.proc = pi.hProcess; g_game.startMs = GetTickCount64(); return true;
@@ -194,7 +199,7 @@ static void LvFill( int id, const std::vector<std::vector<std::string>> &rows, c
 static std::string Selected( int id, const std::vector<std::string> &store ) { int s = LvSel( Ctl( id ) ); return s >= 0 && s < (int)store.size() ? store[s] : ""; }
 
 // ---------------------------------------------------------------- layout
-enum { LB_GAME = 600, LB_HOSTPW, LB_INVITE, LB_JOINPW, LB_MYINV, LB_MEMBERS, LB_WAITING, LB_MYKEY, LB_ADDF, LB_REQ, LB_FR, LB_FNOTE, LB_LANHINT, LB_DIAGHINT, LB_SERV, LB_NAME, LB_RELAY, LB_RELAYHINT, LB_URL, LB_UPD, LB_PUBHOST, LB_PUBHINT, LB_VADAPT, LB_VIP, LB_VPORT, LB_VINV, LB_VPW, LB_VNETS, LB_VPEERS };
+enum { LB_GAME = 600, LB_HOSTPW, LB_INVITE, LB_JOINPW, LB_MYINV, LB_MEMBERS, LB_WAITING, LB_MYKEY, LB_ADDF, LB_REQ, LB_FR, LB_FNOTE, LB_LANHINT, LB_DIAGHINT, LB_SERV, LB_NAME, LB_RELAY, LB_RELAYHINT, LB_URL, LB_UPD, LB_PUBHOST, LB_PUBHINT, LB_VADAPT, LB_VIP, LB_VPORT, LB_VINV, LB_VPW, LB_VNETS, LB_VPEERS , LB_NMEM, LB_NROOMS, LB_NREQ, LB_GBE };
 static int g_dpi = 96;
 static int Sc( int v ) { return MulDiv( v, g_dpi, 96 ); }
 static void Place( int id, int x, int y, int w, int h ) { if ( HWND c = Ctl( id ) ) SetWindowPos( c, nullptr, Sc( x ), Sc( y ), Sc( w ), Sc( h ), SWP_NOZORDER | SWP_NOACTIVATE ); }
@@ -207,12 +212,14 @@ static void LayoutPages( int W, int H ) {   // W,H in logical (96-dpi) units
 	// Play: setup mode
 	Place( LB_GAME, 8, 8, 80, 18 ); Place( C_GAME, 8, 26, w - 150, 200 ); Place( B_ADDFOLDER, W - 8 - 136, 25, 136, 24 ); Place( S_GAMEINFO, 8, 58, w, 54 );
 	Place( S_LAUNCH, 8, 116, w - 136, 20 ); Place( B_CHANGEEXE, W - 8 - 124, 112, 124, 24 ); Place( K_AUTOPLAY, 8, 140, w, 20 );
-	Place( G_HOST, 8, 168, colW, 232 ); Place( LB_HOSTPW, 20, 188, 200, 18 ); Place( E_HOSTPW, 20, 206, colW - 24, 22 ); Place( K_APPROVAL, 20, 234, colW - 24, 20 ); Place( K_LAN, 20, 256, colW - 24, 20 ); Place( K_ANNOUNCE, 20, 278, colW - 24, 20 ); Place( K_RELAY, 20, 300, colW - 24, 20 ); Place( K_OWNSERVER, 20, 322, colW - 24, 20 ); Place( B_HOST, 20, 352, 170, 28 );
-	Place( G_JOIN, 8 + colW + 12, 168, colW, 232 ); Place( LB_INVITE, 20 + colW + 12, 188, 200, 18 ); Place( E_INVITE, 20 + colW + 12, 206, colW - 24, 70 ); Place( LB_JOINPW, 20 + colW + 12, 282, 260, 18 ); Place( E_JOINPW, 20 + colW + 12, 300, colW - 24, 22 ); Place( B_JOIN, 20 + colW + 12, 352, 170, 28 );
+	Place( LB_GBE, 8, 170, 110, 20 ); Place( C_GBE, 120, 166, 300, 200 ); Place( B_GBEDIR, 428, 165, 130, 24 ); Place( S_GBE, 566, 170, std::max( 100, W - 8 - 566 ), 20 );
+	Place( G_HOST, 8, 198, colW, 232 ); Place( LB_HOSTPW, 20, 218, 200, 18 ); Place( E_HOSTPW, 20, 236, colW - 24, 22 ); Place( K_APPROVAL, 20, 264, colW - 24, 20 ); Place( K_LAN, 20, 286, colW - 24, 20 ); Place( K_ANNOUNCE, 20, 308, colW - 24, 20 ); Place( K_RELAY, 20, 330, colW - 24, 20 ); Place( K_OWNSERVER, 20, 352, colW - 24, 20 ); Place( B_HOST, 20, 382, 170, 28 );
+	Place( G_JOIN, 8 + colW + 12, 198, colW, 232 ); Place( LB_INVITE, 20 + colW + 12, 218, 200, 18 ); Place( E_INVITE, 20 + colW + 12, 236, colW - 24, 70 ); Place( LB_JOINPW, 20 + colW + 12, 312, 260, 18 ); Place( E_JOINPW, 20 + colW + 12, 330, colW - 24, 22 ); Place( B_JOIN, 20 + colW + 12, 382, 170, 28 );
 	// Play: session mode
 	Place( S_SESSION, 8, 8, w, 120 ); Place( S_JOINMSG, 8, 130, w, 20 ); Place( LB_MYINV, 8, 152, 300, 18 ); Place( E_MYINVITE, 8, 170, w - 112, 22 ); Place( B_COPYINVITE, W - 8 - 104, 169, 104, 24 );
-	Place( LB_MEMBERS, 8, 198, 200, 18 ); Place( L_PEERS, 8, 216, w, 108 ); Place( LB_WAITING, 8, 328, 300, 18 ); Place( L_PENDING, 8, 346, w - 212, 64 ); Place( B_APPROVE, W - 8 - 200, 346, 96, 28 ); Place( B_DENY, W - 8 - 100, 346, 96, 28 );
-	Place( B_KICK, 8, 418, 100, 28 ); Place( B_BAN, 116, 418, 100, 28 ); Place( B_LEAVE, W - 8 - 140, 418, 140, 30 ); Place( E_LOG, 8, 456, w, std::max( 40, H - 456 - 8 ) );
+	Place( S_AGAME, 8, 202, w - 300, 22 ); Place( B_LAUNCH, W - 8 - 290, 198, 130, 28 ); Place( B_CHANGEEXE2, W - 8 - 150, 198, 150, 28 );
+	Place( LB_MEMBERS, 8, 232, 200, 18 ); Place( L_PEERS, 8, 250, w, 108 ); Place( LB_WAITING, 8, 362, 300, 18 ); Place( L_PENDING, 8, 380, w - 212, 64 ); Place( B_APPROVE, W - 8 - 200, 380, 96, 28 ); Place( B_DENY, W - 8 - 100, 380, 96, 28 );
+	Place( B_KICK, 8, 452, 100, 28 ); Place( B_BAN, 116, 452, 100, 28 ); Place( B_LEAVE, W - 8 - 140, 452, 140, 30 ); Place( E_LOG, 8, 490, w, std::max( 40, H - 490 - 8 ) );
 	// Friends
 	Place( LB_MYKEY, 8, 8, w, 18 ); Place( E_MYKEY, 8, 26, w - 112, 22 ); Place( B_COPYKEY, W - 8 - 104, 25, 104, 24 ); Place( K_ONLINE, 8, 56, w, 22 ); Place( LB_FNOTE, 8, 80, w, 20 );
 	Place( LB_ADDF, 8, 108, w, 18 ); Place( E_FRIENDKEY, 8, 126, w - 112, 22 ); Place( B_ADDFRIEND, W - 8 - 104, 125, 104, 24 );
@@ -226,13 +233,16 @@ static void LayoutPages( int W, int H ) {   // W,H in logical (96-dpi) units
 	Place( LB_SERV, 8, 8, w, 18 ); Place( E_SERVERS, 8, 26, w, 90 ); Place( LB_NAME, 8, 124, 300, 18 ); Place( E_NAME, 8, 142, 300, 22 ); Place( LB_PUBHOST, 320, 124, w - 312, 18 ); Place( E_PUBHOST, 320, 142, w - 312, 22 ); Place( LB_PUBHINT, 8, 168, w, 34 );
 	Place( LB_RELAY, 8, 208, 400, 18 ); Place( C_TCPRELAY, 8, 226, 420, 200 ); Place( LB_RELAYHINT, 8, 254, w, 34 );
 	Place( B_SAVESET, 8, 294, 110, 28 ); Place( S_VERSION, 8, 338, w, 20 ); Place( LB_URL, 8, 362, 300, 18 ); Place( E_UPDURL, 8, 380, w, 22 ); Place( B_CHECKUPD, 8, 410, 170, 28 ); Place( B_APPLYUPD, 186, 410, 170, 28 ); Place( S_UPDMSG, 8, 446, w, 44 );
-	// External VLAN
-	{ int half = ( w - 12 ) / 2; Place( LB_VADAPT, 8, 8, w, 18 ); Place( L_VADAPT, 8, 26, w - 120, 84 ); Place( B_VREFRESH, W - 8 - 108, 26, 108, 26 ); Place( K_VOTHER, 8, 112, 300, 20 );
-	  Place( LB_VIP, 8, 138, 200, 18 ); Place( E_VIP, 8, 156, 200, 22 ); Place( LB_VPORT, 216, 138, 60, 18 ); Place( E_VPORT, 216, 156, 70, 22 ); Place( B_VTEST, 296, 155, 140, 24 ); Place( B_VCONNECT, 444, 155, 110, 24 ); Place( B_VHOST, 562, 155, 120, 24 );
-	  Place( LB_VINV, 8, 184, w - 200, 18 ); Place( E_VINVITE, 8, 202, w - 200, 22 ); Place( LB_VPW, W - 8 - 184, 184, 184, 18 ); Place( E_VPW, W - 8 - 184, 202, 184, 22 ); Place( K_VAUTO, 8, 228, 400, 20 );
-	  Place( S_VVERDICT, 8, 252, w, 34 ); Place( L_VDIAG, 8, 288, w, 78 );
-	  Place( LB_VNETS, 8, 372, half, 18 ); Place( L_VNETS, 8, 390, half, 84 ); Place( B_VNETUSE, 8, 478, 90, 26 ); Place( B_VNETSAVE, 106, 478, 140, 26 ); Place( B_VNETREMOVE, 254, 478, 90, 26 );
-	  Place( LB_VPEERS, 8 + half + 12, 372, half, 18 ); Place( L_VPEERS, 8 + half + 12, 390, half, 84 ); Place( S_VHINT, 8, 510, w, std::max( 20, H - 510 - 8 ) ); }
+	// External VLAN: two views of one page, switched by the two buttons at the top (the connection tools, and the shared network)
+	{ const int dy = 34; auto PV = [&]( int id, int x, int y, int ww, int hh ) { Place( id, x, y + dy, ww, hh ); }; int half = ( w - 12 ) / 2; PV( LB_VADAPT, 8, 8, w, 18 ); PV( L_VADAPT, 8, 26, w - 120, 84 ); PV( B_VREFRESH, W - 8 - 108, 26, 108, 26 ); PV( K_VOTHER, 8, 112, 300, 20 );
+	  PV( LB_VIP, 8, 138, 200, 18 ); PV( E_VIP, 8, 156, 200, 22 ); PV( LB_VPORT, 216, 138, 60, 18 ); PV( E_VPORT, 216, 156, 70, 22 ); PV( B_VTEST, 296, 155, 140, 24 ); PV( B_VCONNECT, 444, 155, 110, 24 ); PV( B_VHOST, 562, 155, 120, 24 );
+	  PV( LB_VINV, 8, 184, w - 200, 18 ); PV( E_VINVITE, 8, 202, w - 200, 22 ); PV( LB_VPW, W - 8 - 184, 184, 184, 18 ); PV( E_VPW, W - 8 - 184, 202, 184, 22 ); PV( K_VAUTO, 8, 228, 400, 20 );
+	  PV( S_VVERDICT, 8, 252, w, 34 ); PV( L_VDIAG, 8, 288, w, 78 );
+	  PV( LB_VNETS, 8, 372, half, 18 ); PV( L_VNETS, 8, 390, half, 84 ); PV( B_VNETUSE, 8, 478, 90, 26 ); PV( B_VNETSAVE, 106, 478, 140, 26 ); PV( B_VNETREMOVE, 254, 478, 90, 26 );
+	  PV( LB_VPEERS, 8 + half + 12, 372, half, 18 ); PV( L_VPEERS, 8 + half + 12, 390, half, 84 ); PV( S_VHINT, 8, 510, w, std::max( 20, H - 510 - dy - 8 ) ); 
+	  Place( B_VVCONN, 8, 6, 160, 26 ); Place( B_VVNET, 176, 6, 190, 26 );
+	  Place( S_NHEAD, 8, 42, w, 34 ); Place( LB_NMEM, 8, 80, w, 18 ); Place( L_NMEMBERS, 8, 98, w, 150 ); Place( LB_NROOMS, 8, 256, half, 18 ); Place( L_NROOMS, 8, 274, half, 92 ); Place( LB_NREQ, 8 + half + 12, 256, half, 18 ); Place( L_NREQS, 8 + half + 12, 274, half, 92 );
+	  Place( S_NDIAG, 8, 374, w, std::max( 40, H - 374 - 46 ) ); Place( B_NOPEN, 8, std::max( 380, H - 38 ), 230, 28 ); }
 }
 static void Layout() {
 	RECT rc; GetClientRect( g_hwnd, &rc ); int bannerH = IsWindowVisible( g_banner ) ? Sc( 30 ) : 0;
@@ -246,6 +256,22 @@ static void Layout() {
 // ---------------------------------------------------------------- Play page logic
 static const Game *SelectedGame() { int i = (int)SendMessageW( Ctl( C_GAME ), CB_GETCURSEL, 0, 0 ); return i >= 1 && i <= (int)g_games.size() ? &g_games[i - 1] : nullptr; }
 static std::string ExeFor( const Game &g ) { auto it = g_set.exes.find( g.id ); return it != g_set.exes.end() && !it->second.empty() ? it->second : g.exe; }   // the player's choice beats the guess
+// ---- which Goldberg build a game uses (chosen per game, before Host/Join; sent with Host/Join; the service validates it again and never falls back silently)
+static std::map<std::string, std::string> g_gbeNote;   // game id -> what the last look at its custom folder said
+static GbeChoice GbeFor( const Game &g ) { auto it = g_set.gbe.find( g.id ); return it == g_set.gbe.end() ? GbeChoice() : it->second; }
+static void UpdateGameInfo();
+static void CheckGbeFolder( const Game &g ) {   // asks the service (read-only) what is in the folder; the answer is shown next to the choice
+	GbeChoice c = GbeFor( g ); if ( c.mode != "custom" || c.dir.empty() ) return; std::string id = g.id; g_gbeNote[id] = "Checking\u2026";
+	Call( Req( "compat_gbe_check" ).str( "dir", c.dir ).done(), [id]( const Json &j ) {
+		auto *ck = j.get( "check" ); std::string note; if ( !Ok( j ) || !ck ) note = "Could not check this folder: " + j.str( "error", "the service did not answer" );
+		else if ( !IsTrue( *ck, "ok" ) ) note = "Not usable: " + ck->str( "error" ); else { note = "Found " + ck->str( "summary" ); if ( ck->str( "cpu" ) == "unknown" ) note += "  (CPU compatibility not verified)"; }
+		g_gbeNote[id] = note; UpdateGameInfo(); } );
+}
+static void RefreshLaunchUi() {   // the game row of the session view; called when things change and once a second
+	const Game *g = SelectedGame(); bool can = g && g->category != "blocked", running = GameActive(); std::string exe = can ? ExeFor( *g ) : "";
+	SetText( S_AGAME, !can ? "No game is selected for this session." : "Game: " + g->title + ( exe.empty() ? "   (its program is not set: press Change Executable)" : "   \u2014   " + exe ) );
+	SetText( B_LAUNCH, running ? "Game is running" : g_launchedOnce ? "Launch Again" : "Launch Game" ); Enable( B_LAUNCH, can && !running ); Enable( B_CHANGEEXE2, can );
+}
 static void UpdateGameInfo() {
 	const Game *g = SelectedGame(); std::string t;
 	if ( !g ) t = "No game selected: GameLink only connects you. Pick a game and it is set up for you automatically.";
@@ -259,6 +285,10 @@ static void UpdateGameInfo() {
 	bool can = g && !blocked, play = can && Checked( K_AUTOPLAY ); std::string exe = can ? ExeFor( *g ) : "";
 	SetText( S_LAUNCH, !can ? "Pick a game above and GameLink can start it for you." : exe.empty() ? "GameLink could not find this game's program: click Change… to choose it." : "Will start: " + exe );
 	Enable( B_CHANGEEXE, can ); Enable( K_AUTOPLAY, can ); SetText( B_HOST, play ? "Host and play" : "Host a session" ); SetText( B_JOIN, play ? "Join and play" : "Join" );
+	{ bool sw = can && g->category == "steamworks"; GbeChoice gc = g ? GbeFor( *g ) : GbeChoice(); int sel = gc.mode == "custom" ? 1 : gc.mode == "existing" ? 2 : 0; SendMessageW( Ctl( C_GBE ), CB_SETCURSEL, sw ? sel : 0, 0 ); Enable( C_GBE, sw ); Enable( B_GBEDIR, sw && gc.mode == "custom" );
+	  std::string gt = !sw ? ( can ? "Not used: this is not a Steamworks game." : "" ) : gc.mode == "bundled" ? "GameLink's bundled build will be used." : gc.mode == "existing" ? "The Goldberg already in the game folder is used and nothing is replaced. Hosting is refused if the game has none." : gc.dir.empty() ? "Press Choose folder and pick the folder that holds your steam_api64.dll and/or steam_api.dll." : ( g_gbeNote.count( g->id ) ? g_gbeNote[g->id] : gc.dir );
+	  SetText( S_GBE, gt ); }
+	Enable( B_HOST, !blocked && !g_starting ); Enable( B_JOIN, !blocked && !g_starting ); RefreshLaunchUi();
 }
 static void FillGames() {
 	std::string keep; if ( const Game *g = SelectedGame() ) keep = g->id; HWND cb = Ctl( C_GAME ); SendMessageW( cb, CB_RESETCONTENT, 0, 0 ); SendMessageW( cb, CB_ADDSTRING, 0, (LPARAM)L"No game (just connect)" ); int sel = 0, i = 1;
@@ -275,6 +305,7 @@ static void LoadGames() {
 }
 static void AddGameFields( Req &r ) {
 	const Game *g = SelectedGame(); if ( !g || g->category == "blocked" ) return;
+	if ( g->category == "steamworks" ) { GbeChoice gc = GbeFor( *g ); r.raw( "gbe", "{\"mode\":\"" + JsonEscape( gc.mode ) + "\",\"dir\":\"" + JsonEscape( gc.dir ) + "\"}" ); }
 	std::string exe = ExeFor( *g ); r.str( "game", g->dir ); if ( !exe.empty() ) r.str( "exe", exe ); if ( !g->profile.empty() ) r.str( "profile", g->profile ); r.str( "gameName", g->title );
 }
 // "Start the game for me": the program to start, or "" for none. Sets `err` (and returns false) when the player asked for it but it cannot work.
@@ -294,14 +325,14 @@ static void DoHost() {
 	AddGameFields( r ); Enable( B_HOST, false ); Banner( own ? "Starting your session (opening your router and the built-in server)…" : "Starting your session…", true );
 	Call( r.done(), [exe, title]( const Json &j ) {
 		Enable( B_HOST, true );
-		if ( !Fail( j ) ) { g_invite = j.str( "invite" ); ShowHostWarnings( j ); if ( !exe.empty() ) { g_pendingExe = exe; g_pendingTitle = title; g_launchPending = true; } }
+		if ( !Fail( j ) ) { g_invite = j.str( "invite" ); ShowHostWarnings( j ); if ( !exe.empty() ) { g_pendingExe = exe; g_pendingTitle = title; g_launchPending = true; } g_launchedOnce = false; }
 		UpdateGameInfo(); } );
 }
 static void DoJoin() {
 	std::string inv = Trim( Text( E_INVITE ) ); if ( inv.empty() ) { Banner( "Paste an invite first." ); return; }
 	std::string exe, title, perr; if ( !PlanLaunch( exe, title, perr ) ) { Banner( perr ); return; }
 	Req r( "join" ); r.str( "invite", inv ).str( "password", Text( E_JOINPW ) ).str( "name", g_set.name.empty() ? "Player" : g_set.name ).str( "tcpRelay", g_set.tcpRelay ); AddGameFields( r ); Banner( "Connecting…", true );
-	Call( r.done(), [exe, title]( const Json &j ) { if ( !Fail( j ) && !exe.empty() ) { g_pendingExe = exe; g_pendingTitle = title; g_launchPending = true; } } );
+	Call( r.done(), [exe, title]( const Json &j ) { if ( !Fail( j ) ) { g_launchedOnce = false; if ( !exe.empty() ) { g_pendingExe = exe; g_pendingTitle = title; g_launchPending = true; } } UpdateGameInfo(); } );
 }
 static void ChooseExe() {
 	const Game *g = SelectedGame(); if ( !g || g->category == "blocked" ) return;
@@ -318,10 +349,27 @@ static void ChooseExe() {
 static void PollStatus();
 static void WatchGame() {
 	if ( !g_game.proc || GameActive() ) return;
-	ULONGLONG ran = GetTickCount64() - g_game.startMs; CloseGame(); if ( !SessionActive() ) return;
+	ULONGLONG ran = GetTickCount64() - g_game.startMs; CloseGame(); RefreshLaunchUi(); if ( !SessionActive() ) return;
+	if ( !g_autoEnd ) { Banner( "The game closed. Your session stays open; press Launch Again when you want to play.", true ); return; }   // started by hand with \"start the game for me\" off: closing it is not a reason to end the session
 	if ( ran < MinRunMs() ) { Banner( "The game closed after a few seconds, so GameLink kept your session open. Press Leave when you are done.", true ); return; }
 	Banner( "The game closed, so GameLink is ending your session…", true );
 	Call( Req( "leave" ).done(), []( const Json &j ) { if ( !Fail( j ) ) Banner( "The game closed, so your session ended and the original game files were restored.", true ); g_invite.clear(); PollStatus(); } );
+}
+static void ManualLaunch() {   // the Launch Game / Launch Again button of the session view: same LaunchGame, same job-object tracking
+	const Game *g = SelectedGame(); if ( !g || g->category == "blocked" ) { Banner( "No game is selected for this session." ); return; }
+	if ( !SessionActive() ) { Banner( "Host or join a session first." ); return; } if ( GameActive() ) { Banner( g->title + " is already running." ); RefreshLaunchUi(); return; }   // never a second copy
+	std::string exe = ExeFor( *g ); if ( exe.empty() ) { Banner( "GameLink does not know which program starts " + g->title + ". Press Change Executable to choose it." ); return; }
+	std::string err; if ( !LaunchGame( exe, err ) ) { Banner( err ); RefreshLaunchUi(); return; }
+	g_launchedOnce = true; g_autoEnd = Checked( K_AUTOPLAY ); Banner( "Started " + g->title + ( g_autoEnd ? ". When you close it, GameLink ends the session." : ". The session stays open when you close it." ), true ); RefreshLaunchUi();
+}
+static void ChooseGbe( int sel ) {   // 0 bundled, 1 my own build, 2 the game's own
+	const Game *g = SelectedGame(); if ( !g || g->category != "steamworks" ) return; if ( SessionActive() ) { Banner( "Change the Goldberg build before you host or join. Leave the session first." ); UpdateGameInfo(); return; }
+	GbeChoice c = GbeFor( *g ); c.mode = sel == 1 ? "custom" : sel == 2 ? "existing" : "bundled"; if ( c.mode == "bundled" ) g_set.gbe.erase( g->id ); else g_set.gbe[g->id] = c; SaveSettings(); UpdateGameInfo(); if ( c.mode == "custom" && !c.dir.empty() ) CheckGbeFolder( *g );
+}
+static void ChooseGbeDir() {
+	const Game *g = SelectedGame(); if ( !g || g->category != "steamworks" ) return; if ( SessionActive() ) { Banner( "Change the Goldberg build before you host or join. Leave the session first." ); return; }
+	BROWSEINFOW bi{}; bi.hwndOwner = g_hwnd; bi.lpszTitle = L"Choose the folder with your Goldberg steam_api64.dll / steam_api.dll"; bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE; PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW( &bi ); if ( !pidl ) return;
+	wchar_t path[MAX_PATH]; bool ok = SHGetPathFromIDListW( pidl, path ) != 0; CoTaskMemFree( pidl ); if ( !ok ) return; GbeChoice c; c.mode = "custom"; c.dir = U( path ); g_set.gbe[g->id] = c; SaveSettings(); UpdateGameInfo(); CheckGbeFolder( *g );
 }
 static std::string JoinMessage( const std::string &js, bool &bad ) {
 	bad = js.rfind( "denied:", 0 ) == 0; if ( js == "waiting" ) return "Waiting for the host to approve you…"; if ( !bad ) return "";
@@ -331,15 +379,16 @@ static std::string JoinMessage( const std::string &js, bool &bad ) {
 static bool g_seenActive = false, g_viewActive = false;
 // Setup view (game, host, join) when idle; session view (members, approvals, log) when in a session.
 static void ApplyVisibility( bool active, bool host ) {
-	for ( int id : std::initializer_list<int>{ LB_GAME, C_GAME, B_ADDFOLDER, S_GAMEINFO, G_HOST, LB_HOSTPW, E_HOSTPW, K_APPROVAL, K_LAN, K_ANNOUNCE, K_RELAY, K_OWNSERVER, S_LAUNCH, B_CHANGEEXE, K_AUTOPLAY, B_HOST, G_JOIN, LB_INVITE, E_INVITE, LB_JOINPW, E_JOINPW, B_JOIN } ) Show( id, !active );
-	for ( int id : std::initializer_list<int>{ S_SESSION, S_JOINMSG, LB_MYINV, E_MYINVITE, B_COPYINVITE, LB_MEMBERS, L_PEERS, LB_WAITING, L_PENDING, B_APPROVE, B_DENY, B_LEAVE, E_LOG } ) Show( id, active );
+	for ( int id : std::initializer_list<int>{ LB_GAME, C_GAME, B_ADDFOLDER, S_GAMEINFO, G_HOST, LB_HOSTPW, E_HOSTPW, K_APPROVAL, K_LAN, K_ANNOUNCE, K_RELAY, K_OWNSERVER, S_LAUNCH, B_CHANGEEXE, K_AUTOPLAY, LB_GBE, C_GBE, B_GBEDIR, S_GBE, B_HOST, G_JOIN, LB_INVITE, E_INVITE, LB_JOINPW, E_JOINPW, B_JOIN } ) Show( id, !active );
+	for ( int id : std::initializer_list<int>{ S_SESSION, S_JOINMSG, LB_MYINV, E_MYINVITE, B_COPYINVITE, LB_MEMBERS, L_PEERS, LB_WAITING, L_PENDING, B_APPROVE, B_DENY, B_LEAVE, E_LOG, S_AGAME, B_LAUNCH, B_CHANGEEXE2 } ) Show( id, active );
 	Show( B_KICK, active && host ); Show( B_BAN, active && host );
-	if ( active != g_viewActive ) { g_viewActive = active; RedrawWindow( g_page[0], nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW ); }   // hiding children must repaint the area they covered
+	if ( active != g_viewActive ) { g_viewActive = active; InvalidateRect( g_page[0], nullptr, TRUE ); RedrawWindow( g_page[0], nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW ); UpdateWindow( g_page[0] ); }   // hiding children must repaint the area they covered
 }
 static void ApplyStatus( const Json &j ) {
 	g_svcUp = Ok( j ); g_status = g_svcUp ? j : Json();
 	SendMessageW( g_status_bar, SB_SETTEXTW, 0, (LPARAM)( g_svcUp ? L"Service connected" : L"Service not running" ) );
-	bool active = SessionActive(), host = HostingNow();
+	{ bool st = g_svcUp && g_status.str( "state" ) == "starting"; if ( st != g_starting ) { g_starting = st; UpdateGameInfo(); } }   // a host/join attempt in progress keeps the SETUP page (Host/Join greyed, a banner says what is happening): the session page appears only once there is a session
+	bool active = SessionActive() && !g_starting, host = HostingNow() && active;
 	ApplyVisibility( active, host );
 	if ( !g_svcUp ) { if ( g_tab == 0 ) Banner( j.str( "error", kDownJson ) ); return; }
 	if ( !active ) { g_chatAutoTried = false; if ( g_seenActive ) { g_invite.clear(); g_seenActive = false; g_launchPending = false; } return; }   // only forget the invite after a session really ended: a stale "idle" answer that was already in flight when we started hosting must not erase it
@@ -356,7 +405,7 @@ static void ApplyStatus( const Json &j ) {
 		if ( denied ) g_launchPending = false;
 		else if ( adapter == "up" && ( state == "hosting" || ( state == "joined" && js == "admitted" ) ) ) {
 			g_launchPending = false; std::string lerr;
-			if ( LaunchGame( g_pendingExe, lerr ) ) { if ( !nWarn ) Banner( "Started " + g_pendingTitle + ". When you close it, GameLink ends the session for you.", true ); } else Banner( lerr );
+			if ( LaunchGame( g_pendingExe, lerr ) ) { g_autoEnd = true; g_launchedOnce = true; RefreshLaunchUi(); if ( !nWarn ) Banner( "Started " + g_pendingTitle + ". When you close it, GameLink ends the session for you.", true ); } else Banner( lerr );
 		}
 	}
 	SetText( S_SESSION, t ); bool bad = false; std::string jm = JoinMessage( j.str( "joinState" ), bad ); SetText( S_JOINMSG, jm ); ShowWindow( Ctl( S_JOINMSG ), jm.empty() ? SW_HIDE : SW_SHOW );
@@ -372,7 +421,7 @@ static void ApplyStatus( const Json &j ) {
 	std::string log; for ( size_t i = g_events.size() > 40 ? g_events.size() - 40 : 0; i < g_events.size(); i++ ) log += g_events[i] + "\r\n"; if ( Text( E_LOG ) != log ) { SetText( E_LOG, log ); SendMessageW( Ctl( E_LOG ), EM_LINESCROLL, 0, 100000 ); }
 }
 static void PollStatus() {
-	WatchGame();
+	WatchGame(); if ( g_viewActive ) RefreshLaunchUi();
 	if ( g_statusBusy ) return; g_statusBusy = true;
 	Call( Req( "status" ).done(), []( const Json &j ) { g_statusBusy = false; ApplyStatus( j );
 		if ( g_svcUp ) Call( Req( "events" ).num( "since", (int)g_evNext ).done(), []( const Json &e ) { if ( !Ok( e ) ) return; g_evNext = (unsigned)e.num( "next" ); if ( auto *a = e.get( "events" ) ) for ( auto &x : a->a ) g_events.push_back( x.s ); if ( g_events.size() > 200 ) g_events.erase( g_events.begin(), g_events.begin() + 100 ); } ); } );
@@ -414,6 +463,7 @@ static const VAdapt *VlanAdapter() { int s = LvSel( Ctl( L_VADAPT ) ); return s 
 static int VlanPort() { std::string t = Trim( Text( E_VPORT ) ); if ( t.empty() ) return 47620; if ( t.size() > 5 || t.find_first_not_of( "0123456789" ) != std::string::npos ) return 0; int n = atoi( t.c_str() ); return n >= 1 && n <= 65535 ? n : 0; }
 static std::string Ago( double ms ) { if ( ms <= 0 ) return ""; long m = (long)( ( (double)time( nullptr ) * 1000.0 - ms ) / 60000.0 ); if ( m < 1 ) return "just now"; if ( m < 60 ) return std::to_string( m ) + " min ago"; if ( m < 1440 ) return std::to_string( m / 60 ) + " h ago"; return std::to_string( m / 1440 ) + " d ago"; }
 static void LvSelectRow( int id, int row ) { LVITEMW s{}; s.stateMask = s.state = LVIS_SELECTED | LVIS_FOCUSED; SendMessageW( Ctl( id ), LVM_SETITEMSTATE, row, (LPARAM)&s ); }
+static void VlanSetView( int v ); static void NetViewRefresh(); static void NetOpen();
 static void VlanRefresh() {
 	Call( Req( "vlan_adapters" ).b( "includeOther", Checked( K_VOTHER ) ).done(), []( const Json &j ) {
 		if ( !Ok( j ) ) { SetText( S_VHINT, j.str( "error", "Could not list the network adapters." ) ); return; }
@@ -549,11 +599,15 @@ static void BrowseForGame() {
 // ---------------------------------------------------------------- window
 static void OnCommand( int id, int code ) {
 	switch ( id ) {
-	case C_GAME: if ( code == CBN_SELCHANGE ) UpdateGameInfo(); break;
+	case C_GAME: if ( code == CBN_SELCHANGE ) { UpdateGameInfo(); if ( const Game *sg = SelectedGame() ) CheckGbeFolder( *sg ); } break;
 	case B_ADDFOLDER: BrowseForGame(); break;
-	case B_CHANGEEXE: ChooseExe(); break;
+	case B_CHANGEEXE: case B_CHANGEEXE2: ChooseExe(); break;
+	case B_LAUNCH: ManualLaunch(); break;
+	case C_GBE: if ( code == CBN_SELCHANGE ) ChooseGbe( (int)SendMessageW( Ctl( C_GBE ), CB_GETCURSEL, 0, 0 ) ); break;
+	case B_GBEDIR: ChooseGbeDir(); break;
 	case K_AUTOPLAY: g_set.autoPlay = Checked( K_AUTOPLAY ); SaveSettings(); UpdateGameInfo(); break;
 	case B_HOST: DoHost(); break;
+	case B_VVCONN: VlanSetView( 0 ); break; case B_VVNET: VlanSetView( 1 ); break; case B_NOPEN: NetOpen(); break;
 	case B_VREFRESH: VlanRefresh(); break; case K_VOTHER: if ( code == BN_CLICKED ) VlanRefresh(); break; case B_VTEST: VlanTest(); break; case B_VCONNECT: VlanConnect(); break; case B_VHOST: VlanHost(); break;
 	case B_VNETUSE: VlanUseNetwork(); break; case B_VNETSAVE: VlanSaveNetwork(); break; case B_VNETREMOVE: VlanRemoveNetwork(); break;
 	case B_JOIN: DoJoin(); break;
@@ -592,6 +646,8 @@ static void BuildControls() {
 	const DWORD TS = WS_TABSTOP, EDIT = ES_AUTOHSCROLL | WS_TABSTOP, LVS = LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP | WS_BORDER;
 	HWND p = g_page[0];   // Play
 	Lbl( p, LB_GAME, L"Game" ); Mk( p, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | TS, C_GAME ); Mk( p, L"BUTTON", L"Add game folder…", BS_PUSHBUTTON | TS, B_ADDFOLDER ); Mk( p, L"STATIC", L"", SS_LEFT, S_GAMEINFO ); Mk( p, L"STATIC", L"", SS_LEFT, S_LAUNCH ); Mk( p, L"BUTTON", L"Change…", BS_PUSHBUTTON | TS, B_CHANGEEXE ); Mk( p, L"BUTTON", L"Start the game for me, and end the session when it closes", BS_AUTOCHECKBOX | TS, K_AUTOPLAY );
+	Lbl( p, LB_GBE, L"Goldberg build" ); Mk( p, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | TS, C_GBE ); Mk( p, L"BUTTON", L"Choose folder\u2026", BS_PUSHBUTTON | TS, B_GBEDIR ); Mk( p, L"STATIC", L"", SS_LEFT, S_GBE );
+	Mk( p, L"STATIC", L"", SS_LEFT, S_AGAME ); Mk( p, L"BUTTON", L"Launch Game", BS_DEFPUSHBUTTON | TS, B_LAUNCH ); Mk( p, L"BUTTON", L"Change Executable", BS_PUSHBUTTON | TS, B_CHANGEEXE2 );
 	Mk( p, L"BUTTON", L"Host a session", BS_GROUPBOX, G_HOST ); Lbl( p, LB_HOSTPW, L"Password (optional)" ); Mk( p, L"EDIT", L"", EDIT | ES_PASSWORD, E_HOSTPW, WS_EX_CLIENTEDGE );
 	Mk( p, L"BUTTON", L"I approve each player before they join", BS_AUTOCHECKBOX | TS, K_APPROVAL ); Mk( p, L"BUTTON", L"Show on my local network", BS_AUTOCHECKBOX | TS, K_LAN ); Mk( p, L"BUTTON", L"Let friends join me (needs “Appear online”)", BS_AUTOCHECKBOX | TS, K_ANNOUNCE ); Mk( p, L"BUTTON", L"Hide my IP address (always relay; higher ping)", BS_AUTOCHECKBOX | TS, K_RELAY ); Mk( p, L"BUTTON", L"Host on this PC (no server needed)", BS_AUTOCHECKBOX | TS, K_OWNSERVER ); Mk( p, L"BUTTON", L"Host a session", BS_DEFPUSHBUTTON | TS, B_HOST );
 	Mk( p, L"BUTTON", L"Join a session", BS_GROUPBOX, G_JOIN ); Lbl( p, LB_INVITE, L"Invite" ); Mk( p, L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | TS, E_INVITE, WS_EX_CLIENTEDGE ); Lbl( p, LB_JOINPW, L"Password (if the host set one)" ); Mk( p, L"EDIT", L"", EDIT | ES_PASSWORD, E_JOINPW, WS_EX_CLIENTEDGE ); Mk( p, L"BUTTON", L"Join", BS_PUSHBUTTON | TS, B_JOIN );
@@ -616,9 +672,12 @@ static void BuildControls() {
 		Lbl( vp, LB_VINV, L"Invite (needed to connect: it proves the server is genuine)" ); Mk( vp, L"EDIT", L"", EDIT, E_VINVITE, WS_EX_CLIENTEDGE ); Lbl( vp, LB_VPW, L"Password (if any)" ); Mk( vp, L"EDIT", L"", EDIT | ES_PASSWORD, E_VPW, WS_EX_CLIENTEDGE );
 		Mk( vp, L"BUTTON", L"Reconnect to saved networks automatically", BS_AUTOCHECKBOX | TS, K_VAUTO ); Mk( vp, L"STATIC", L"", SS_LEFT, S_VVERDICT ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VDIAG, WS_EX_CLIENTEDGE );
 		Lbl( vp, LB_VNETS, L"Saved networks" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VNETS, WS_EX_CLIENTEDGE ); Mk( vp, L"BUTTON", L"Connect", BS_PUSHBUTTON | TS, B_VNETUSE ); Mk( vp, L"BUTTON", L"Save this network", BS_PUSHBUTTON | TS, B_VNETSAVE ); Mk( vp, L"BUTTON", L"Remove", BS_PUSHBUTTON | TS, B_VNETREMOVE );
-		Lbl( vp, LB_VPEERS, L"Recently used peers (double-click to use)" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VPEERS, WS_EX_CLIENTEDGE ); Mk( vp, L"STATIC", L"", SS_LEFT, S_VHINT );
-		Check( K_VAUTO, true );
+		Lbl( vp, LB_VPEERS, L"Recently used peers (double-click to use)" ); Mk( vp, L"BUTTON", L"Connection", BS_PUSHBUTTON | TS, B_VVCONN ); Mk( vp, L"BUTTON", L"Shared network", BS_PUSHBUTTON | TS, B_VVNET );
+		Mk( vp, L"STATIC", L"", SS_LEFT, S_NHEAD ); Lbl( vp, LB_NMEM, L"Members" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_NMEMBERS, WS_EX_CLIENTEDGE ); Lbl( vp, LB_NROOMS, L"Rooms" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_NROOMS, WS_EX_CLIENTEDGE ); Lbl( vp, LB_NREQ, L"Join requests (approve them in the Network window)" ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_NREQS, WS_EX_CLIENTEDGE );
+		Mk( vp, L"STATIC", L"", SS_LEFT, S_NDIAG ); Mk( vp, L"BUTTON", L"Open the Network window", BS_PUSHBUTTON | TS, B_NOPEN ); Mk( vp, WC_LISTVIEWW, L"", LVS, L_VPEERS, WS_EX_CLIENTEDGE ); Mk( vp, L"STATIC", L"", SS_LEFT, S_VHINT );
+		Check( K_VAUTO, true ); VlanSetView( 0 ); for ( const wchar_t *it : { L"Bundled Goldberg (GameLink's build)", L"My own Goldberg build\u2026", L"Use the game's existing Goldberg" } ) SendMessageW( Ctl( C_GBE ), CB_ADDSTRING, 0, (LPARAM)it );
 		LvCols( GetDlgItem( vp, L_VADAPT ), { { L"Adapter", 250 }, { L"Provider", 130 }, { L"Address", 130 }, { L"Status", 100 } } ); LvCols( GetDlgItem( vp, L_VDIAG ), { { L"Check", 170 }, { L"Result", 70 }, { L"Details", 640 } } );
+		LvCols( GetDlgItem( vp, L_NMEMBERS ), { { L"Name", 200 }, { L"Role", 170 }, { L"Status", 80 }, { L"Address", 150 }, { L"ID", 140 } } ); LvCols( GetDlgItem( vp, L_NROOMS ), { { L"Room", 220 }, { L"New", 80 } } ); LvCols( GetDlgItem( vp, L_NREQS ), { { L"Name", 220 }, { L"ID", 140 } } );
 		LvCols( GetDlgItem( vp, L_VNETS ), { { L"Network", 140 }, { L"Adapter", 150 }, { L"Servers", 200 }, { L"Auto", 50 } } ); LvCols( GetDlgItem( vp, L_VPEERS ), { { L"Player", 140 }, { L"Address", 160 }, { L"Last seen", 110 } } ); }
 	Lbl( p, LB_LANHINT, L"Sessions found on this network without any server or internet. Hosts must choose “Show on my local network”." ); Mk( p, WC_LISTVIEWW, L"", LVS, L_LAN, WS_EX_CLIENTEDGE ); Mk( p, L"BUTTON", L"Join", BS_PUSHBUTTON | TS, B_LANJOIN );
 	LvCols( Ctl( L_LAN ), { { L"Game", 200 }, { L"Hosted by", 160 }, { L"Address", 130 }, { L"Notes", 160 } } );
@@ -674,7 +733,8 @@ static void ChatStart() {
 static void ChatPoll() {
 	if ( g_chat != CS_STARTING && g_chat != CS_RUNNING ) { KillTimer( g_hwnd, 2 ); return; }
 	if ( g_chatProc && WaitForSingleObject( g_chatProc, 0 ) == WAIT_OBJECT_0 ) {
-		DWORD code = 0; GetExitCodeProcess( g_chatProc, &code ); if ( code == 3 ) ChatFail( L"Chat is already open in its own window. Close that one first, or use it directly." );
+		DWORD code = 0; GetExitCodeProcess( g_chatProc, &code ); if ( code == 3 ) { HANDLE ev = OpenEventW( EVENT_MODIFY_STATE, FALSE, L"Local\\GameLinkChatShowWindow" ); if ( ev ) { SetEvent( ev ); CloseHandle( ev ); }   /* the open chat window comes to the front instead of being a problem */
+			ChatFail( L"The chat is already open in its own window; it was brought to the front. Close that window to use the chat here." ); }
 		else ChatFail( L"The chat stopped unexpectedly (exit code " + std::to_wstring( (long long)(int)code ) + L"). Select Retry to start it again, or open it in its own window." ); return;
 	}
 	if ( g_chat == CS_STARTING ) {
@@ -693,22 +753,51 @@ static void ChatAutoStart() {   // the session just came up: start the chat in t
 	if ( g_chat == CS_NONE && ChatExeExists() ) ChatStart();
 }
 static void ChatRetry() { if ( g_chat == CS_FAILED ) { g_chat = CS_NONE; ChatStart(); } }
+// ---- the shared network view. The log lives in the chat process: it writes a read-only snapshot (social/ui/netviewbridge.cpp) that glnet::BuildNetView turns into text and rows.
+static int g_vview = 0; static std::vector<std::string> g_keysNMem, g_keysNRoom, g_keysNReq;
+static std::string NetViewFile() {
+	wchar_t o[MAX_PATH]; if ( GetEnvironmentVariableW( L"GL_NETVIEW_FILE", o, MAX_PATH ) ) return U( o );
+	wchar_t lp[MAX_PATH] = {}; std::string base; if ( SUCCEEDED( SHGetFolderPathW( nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, lp ) ) ) base = U( lp ); return base + "\\GameLink\\net-view.json";
+}
+static std::string ReadSmallFile( const std::string &path ) {
+	HANDLE f = CreateFileW( W( path ).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr ); if ( f == INVALID_HANDLE_VALUE ) return ""; std::string out; char buf[8192]; DWORD n = 0;
+	while ( out.size() < ( 1u << 20 ) && ReadFile( f, buf, sizeof buf, &n, nullptr ) && n ) out.append( buf, n ); CloseHandle( f ); return out;
+}
+static void NetViewRefresh() {
+	glnet::NetViewModel m = glnet::BuildNetView( ReadSmallFile( NetViewFile() ), (int64_t)time( nullptr ) * 1000, g_chat == CS_RUNNING || g_chat == CS_STARTING );
+	SetText( S_NHEAD, m.header ); SetText( S_NDIAG, m.diag ); std::vector<std::string> k;
+	k.clear(); for ( size_t i = 0; i < m.members.size(); i++ ) k.push_back( std::to_string( i ) ); LvFill( L_NMEMBERS, m.members, k, g_keysNMem );
+	k.clear(); for ( size_t i = 0; i < m.rooms.size(); i++ ) k.push_back( std::to_string( i ) ); LvFill( L_NROOMS, m.rooms, k, g_keysNRoom );
+	k.clear(); for ( size_t i = 0; i < m.requests.size(); i++ ) k.push_back( std::to_string( i ) ); LvFill( L_NREQS, m.requests, k, g_keysNReq );
+}
+static void VlanSetView( int v ) {
+	g_vview = v; static const int conn[] = { LB_VADAPT, L_VADAPT, B_VREFRESH, K_VOTHER, LB_VIP, E_VIP, LB_VPORT, E_VPORT, B_VTEST, B_VCONNECT, B_VHOST, LB_VINV, E_VINVITE, LB_VPW, E_VPW, K_VAUTO, S_VVERDICT, L_VDIAG, LB_VNETS, L_VNETS, B_VNETUSE, B_VNETSAVE, B_VNETREMOVE, LB_VPEERS, L_VPEERS, S_VHINT };
+	static const int net[] = { S_NHEAD, LB_NMEM, L_NMEMBERS, LB_NROOMS, L_NROOMS, LB_NREQ, L_NREQS, S_NDIAG, B_NOPEN };
+	for ( int id : conn ) Show( id, v == 0 ); for ( int id : net ) Show( id, v == 1 ); Enable( B_VVCONN, v != 0 ); Enable( B_VVNET, v != 1 ); if ( v == 1 ) NetViewRefresh();
+}
+static void NetOpen() {   // the chat shows its Network window; the event carries no data and changes nothing
+	if ( g_chat != CS_RUNNING ) { if ( g_chat == CS_NONE || g_chat == CS_FAILED ) { g_chat = CS_NONE; ChatStart(); } Banner( "The chat is starting. Press the button again in a moment." ); return; }
+	HANDLE e = OpenEventW( EVENT_MODIFY_STATE, FALSE, L"Local\\GameLinkChatShowNetwork" ); if ( !e ) { Banner( "This chat version cannot be asked to open its Network window. Open the Chat tab and use the Network button at the bottom." ); return; } SetEvent( e ); CloseHandle( e );
+}
+static void SelectTab( int i );
 static void ChatOpenStandalone() {
-	if ( g_chat == CS_RUNNING || g_chat == CS_STARTING ) { Banner( "Chat is already open in this window." ); return; }
+	if ( g_chat == CS_RUNNING || g_chat == CS_STARTING ) { TabCtrl_SetCurSel( g_tabCtl, 5 ); SelectTab( 5 ); return; }   // already open: show it, do not warn
 	std::wstring exe = ChatExe(); if ( !ChatExeExists() ) { Banner( "Chat is not installed (chat\\gamelink-chat.exe is missing)." ); return; }
 	STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; std::wstring cmd = L"\"" + exe + L"\"", dir = exe.substr( 0, exe.find_last_of( L"\\/" ) );
 	if ( CreateProcessW( exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi ) ) { CloseHandle( pi.hThread ); CloseHandle( pi.hProcess ); } else Banner( "Chat could not be started." );
 }
-static void SelectTab( int i ) { g_tab = i; Layout(); if ( i == 1 ) LoadFriends(); if ( i == 2 ) LoadLan(); if ( i == 0 ) PollStatus(); if ( i == 6 ) VlanRefresh(); if ( i == 5 ) { if ( g_chat == CS_NONE ) ChatStart(); ChatSetUi(); ChatFocus(); } }
+static void SelectTab( int i ) { g_tab = i; Layout(); if ( i == 1 ) LoadFriends(); if ( i == 2 ) LoadLan(); if ( i == 0 ) PollStatus(); if ( i == 6 ) { VlanRefresh(); if ( g_vview == 1 ) NetViewRefresh(); } if ( i == 5 ) { if ( g_chat == CS_NONE ) ChatStart(); ChatSetUi(); ChatFocus(); } }
 
+static UINT g_msgShowChat = 0;   // another program instance (a second chat) asks for the chat tab to be shown
 static LRESULT CALLBACK MainProc( HWND h, UINT m, WPARAM w, LPARAM l ) {
+	if ( g_msgShowChat && m == g_msgShowChat ) { if ( IsIconic( h ) ) ShowWindow( h, SW_RESTORE ); SetForegroundWindow( h ); TabCtrl_SetCurSel( g_tabCtl, 5 ); SelectTab( 5 ); return 0; }
 	switch ( m ) {
 	case WM_SIZE: if ( g_tabCtl ) Layout(); return 0;
 	case WM_GETMINMAXINFO: { auto *mi = (MINMAXINFO *)l; mi->ptMinTrackSize.x = Sc( 760 ); mi->ptMinTrackSize.y = Sc( 560 ); return 0; }
 	case WM_COMMAND: OnCommand( LOWORD( w ), HIWORD( w ) ); return 0;
 	case WM_NOTIFY: { auto *nh = (NMHDR *)l; if ( nh->idFrom == ID_TAB && nh->code == TCN_SELCHANGE ) SelectTab( TabCtrl_GetCurSel( g_tabCtl ) );
 		if ( nh->code == NM_DBLCLK && nh->idFrom == L_LAN ) OnCommand( B_LANJOIN, 0 ); if ( nh->code == NM_DBLCLK && nh->idFrom == L_FRIENDS ) OnCommand( B_FRIENDJOIN, 0 ); if ( nh->code == NM_DBLCLK && nh->idFrom == L_VPEERS ) VlanUsePeer(); if ( nh->code == NM_DBLCLK && nh->idFrom == L_VNETS ) VlanUseNetwork(); return 0; }
-	case WM_TIMER: { if ( w == 2 ) { ChatPoll(); return 0; } PollStatus(); g_tick++; if ( g_tab == 1 && g_tick % 5 == 0 ) LoadFriends(); if ( g_tab == 2 && g_tick % 3 == 0 ) LoadLan(); if ( g_tab == 6 && g_tick % 5 == 0 ) VlanRefresh(); if ( g_tick % 10 == 3 ) VlanAutoRejoin(); return 0; }
+	case WM_TIMER: { if ( w == 2 ) { ChatPoll(); return 0; } PollStatus(); g_tick++; if ( g_tab == 1 && g_tick % 5 == 0 ) LoadFriends(); if ( g_tab == 2 && g_tick % 3 == 0 ) LoadLan(); if ( g_tab == 6 && g_tick % 5 == 0 ) VlanRefresh(); if ( g_tab == 6 && g_vview == 1 && g_tick % 2 == 0 ) NetViewRefresh(); if ( g_tick % 10 == 3 ) VlanAutoRejoin(); return 0; }
 	case WM_RESULT: { auto *r = (Result *)l; if ( r->cb ) r->cb( r->j ); delete r; return 0; }
 	case WM_APP + 2: { auto *fn = (std::function<void()> *)l; ( *fn )(); delete fn; return 0; }
 	case WM_CTLCOLORSTATIC: {
@@ -730,6 +819,7 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE, PWSTR, int show ) {
 	LoadSettings();
 	WNDCLASSW pc{}; pc.lpfnWndProc = PageProc; pc.hInstance = inst; pc.lpszClassName = L"GameLinkPage"; pc.hbrBackground = GetSysColorBrush( COLOR_BTNFACE ); pc.hCursor = LoadCursorW( nullptr, IDC_ARROW ); RegisterClassW( &pc );
 	WNDCLASSW wc{}; wc.lpfnWndProc = MainProc; wc.hInstance = inst; wc.lpszClassName = GL_WINDOW_CLASS; wc.hbrBackground = GetSysColorBrush( COLOR_BTNFACE ); wc.hCursor = LoadCursorW( nullptr, IDC_ARROW ); wc.hIcon = LoadIconW( inst, MAKEINTRESOURCEW( 1 ) ); RegisterClassW( &wc );
+	g_msgShowChat = RegisterWindowMessageW( L"GameLink.ShowChat" );
 	g_hwnd = CreateWindowExW( 0, GL_WINDOW_CLASS, L"GameLink", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, Sc( 1040 ), Sc( 780 ), nullptr, nullptr, inst, nullptr );
 	g_banner = CreateWindowExW( 0, L"STATIC", L"", WS_CHILD | SS_CENTERIMAGE | SS_CENTER, 0, 0, 10, 10, g_hwnd, (HMENU)(INT_PTR)ID_BANNER, inst, nullptr );
 	g_tabCtl = CreateWindowExW( 0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP, 0, 0, 10, 10, g_hwnd, (HMENU)(INT_PTR)ID_TAB, inst, nullptr );

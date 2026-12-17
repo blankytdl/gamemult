@@ -69,6 +69,7 @@ public:
 	virtual bool networkRemove( const QString &, QString &err ) { err = "Not available in this backend."; return false; }
 	virtual bool networkSetRole( const QString &, const QString & /*role*/, QString &err ) { err = "Not available in this backend."; return false; }
 	virtual bool networkCreateRoom( const QString &, const QString & /*description*/, QString & /*roomId*/, QString &err ) { err = "Not available in this backend."; return false; }
+	virtual bool networkSetRoomPicture( const QString & /*roomId*/, const QByteArray & /*pngOrJpeg*/, QString &err ) { err = "Not available in this backend."; return false; }   // empty bytes remove it
 	virtual void networkMarkRead( const QString & /*roomId*/ ) {}   // this PC has read the room up to its newest message (replicated)
 	virtual bool networkSend( const QString & /*roomId*/, const QString &, QString &err ) { err = "Not available in this backend."; return false; }
 	// ---- join a server by its address alone: ask it for its CA key, show the fingerprint, trust it only after the user confirmed it; a changed key is refused. Blocking (up to a few seconds).
@@ -82,6 +83,9 @@ public:
 	virtual void setOverlayDataWanted( bool /*wanted*/ ) {}                       // the friends/session poll runs only while an overlay needs it
 	virtual QList<OverlayFriend> overlayFriends() const { return {}; }             // online mutual friends only
 	virtual SessionSummary sessionSummary() const { return {}; } virtual QList<OverlayPeer> sessionPeers() const { return {}; }
+	virtual QList<OverlayFriend> overlayOfflineFriends() const { return {}; }      // friends who are offline: the overlay lists them dimmed under the online ones
+	virtual QString overlayInviteBlockReason( const QString & /*friendKey*/ ) const { return "Inviting is not available here."; }   // "" = allowed: you host a session and that friend is online and not in it yet
+	virtual bool overlayInvite( const QString & /*friendKey*/ ) { return false; }   // sends that friend your session invitation as a chat message (the invite, never the password)
 	virtual QString overlayJoinBlockReason( const QString & /*friendKey*/ ) const { return "Joining is not available here."; }   // "" = allowed
 	virtual bool overlayJoin( const QString & /*friendKey*/ ) { return false; }    // asks the GameLink service to join that friend's session (the same request the main window sends)
 	// ---- screen sharing (the streamer owns the quality; everybody receives the same stream)

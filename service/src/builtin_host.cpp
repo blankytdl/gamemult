@@ -1,7 +1,6 @@
 #include <gl/builtin_host.h>
 #include <gl/firewall.h>
 #include <gl/netaddr.h>
-#include <algorithm>
 
 namespace gl::svc {
 static std::string Trim( const std::string &s ) { size_t a = s.find_first_not_of( " \t\r\n" ), b = s.find_last_not_of( " \t\r\n" ); return a == std::string::npos ? "" : s.substr( a, b - a + 1 ); }
